@@ -1,0 +1,31 @@
+# Personal / AI tooling – never push
+CLAUDE.md
+.claude/
+
+# Secrets
+.env
+secrets.h
+*.pem
+*.key
+
+# Firmware
+.pio/
+.vscode/
+firmware/**/.pio/
+
+# Web / backend
+node_modules/
+dist/
+.next/
+__pycache__/
+.venv/
+
+# Infra data
+infra/data/
+infra/logs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.log
