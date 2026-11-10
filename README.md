@@ -1,6 +1,6 @@
 # SmartOffice
 
-Văn phòng thông minh: ESP32-C3 + RFID (MFRC522) + PIR + Servo + Buzzer → MQTT → ThingsBoard CE (tự host) → Web.
+Văn phòng thông minh: ESP32-C3 + RFID (MFRC522) + PIR + Servo + Buzzer → MQTT → ThingsBoard Cloud → Web.
 
 ```
 firmware/room1-door/    Phòng 1: RFID + PIR + servo + buzzer (ESP32-S3)
