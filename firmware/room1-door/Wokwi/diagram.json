@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "author": "Finn",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-s3-devkitc-1", "id": "esp", "top": -48.18, "left": 23.77, "attrs": {} },
+    { "type": "board-mfrc522", "id": "rfid1", "top": -185.05, "left": 205.04, "attrs": {} },
+    { "type": "wokwi-servo", "id": "servo1", "top": 65.2, "left": 211.2, "attrs": {} },
+    {
+      "type": "wokwi-pir-motion-sensor",
+      "id": "pir1",
+      "top": -149.6,
+      "left": -141.78,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz1",
+      "top": 69.6,
+      "left": -113.4,
+      "attrs": { "volume": "0.1" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "rfid1:3.3V", "esp:3V3.1", "red", [ "h0" ] ],
+    [ "rfid1:GND", "esp:GND.2", "black", [ "h0" ] ],
+    [ "servo1:GND", "esp:GND.2", "black", [ "h-48", "v-134.4" ] ],
+    [ "servo1:V+", "esp:5V", "red", [ "h-28.8", "v76.9", "h-153.55" ] ],
+    [ "servo1:PWM", "esp:18", "orange", [ "v0.2", "h-134.4", "v-57.6", "h-47.95" ] ],
+    [ "pir1:VCC", "esp:3V3.1", "red", [ "v0" ] ],
+    [ "pir1:GND", "esp:GND.2", "black", [ "v28.8", "h201.34" ] ],
+    [ "pir1:OUT", "esp:1", "white", [ "v57.6", "h211.06" ] ],
+    [ "bz1:1", "esp:GND.2", "black", [ "v19.2", "h38.4", "v-96", "h144", "v-96" ] ],
+    [ "bz1:2", "esp:2", "purple", [ "v9.6", "h57.2", "v-105.6", "h86.4", "v-38.4" ] ],
+    [ "rfid1:SCK", "esp:4", "gold", [ "h-192", "v144" ] ],
+    [ "rfid1:MISO", "esp:5", "violet", [ "h-201.6", "v134.4" ] ],
+    [ "rfid1:MOSI", "esp:6", "gray", [ "h-211.2", "v153.6" ] ],
+    [ "rfid1:SDA", "esp:7", "orange", [ "h-220.8", "v182.4" ] ],
+    [ "rfid1:RST", "esp:8", "green", [ "h-240", "v172.8" ] ]
+  ],
+  "dependencies": {}
+}
