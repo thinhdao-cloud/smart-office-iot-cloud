@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "author": "Finn",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-s3-devkitc-1", "id": "esp", "top": -0.18, "left": 4.57, "attrs": {} },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht1",
+      "top": -124.5,
+      "left": 157.8,
+      "attrs": { "humidity": "82.5", "temperature": "38.6" }
+    },
+    {
+      "type": "wokwi-photoresistor-sensor",
+      "id": "ldr1",
+      "top": 128,
+      "left": -210.4,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led1",
+      "top": -22.8,
+      "left": -140.2,
+      "attrs": { "color": "yellow" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led2",
+      "top": 92.4,
+      "left": 186.2,
+      "attrs": { "color": "blue" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 128.75,
+      "left": 124.8,
+      "attrs": { "value": "220" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": 42.35,
+      "left": -124.8,
+      "attrs": { "value": "220" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "dht1:GND", "esp:GND.2", "black", [ "v0" ] ],
+    [ "ldr1:VCC", "esp:3V3.1", "red", [ "h28.8", "v-115.02" ] ],
+    [ "ldr1:GND", "esp:GND.2", "black", [ "h19.2", "v-134.8", "h110.63" ] ],
+    [ "ldr1:AO", "esp:1", "orange", [ "h105.6", "v-115.72" ] ],
+    [ "led2:C", "r1:2", "black", [ "v0" ] ],
+    [ "r1:1", "esp:GND.2", "black", [ "v-115.2", "h-28.8" ] ],
+    [ "led2:A", "esp:7", "blue", [ "v0" ] ],
+    [ "led1:C", "r2:1", "black", [ "v0" ] ],
+    [ "r2:2", "esp:GND.2", "black", [ "v-38.4", "h162" ] ],
+    [ "led1:A", "esp:6", "gold", [ "v0" ] ],
+    [ "dht1:VCC", "esp:3V3.1", "red", [ "v9.6", "h-163.15" ] ],
+    [ "dht1:SDA", "esp:4", "green", [ "v57.6", "h-172.65" ] ]
+  ],
+  "dependencies": {}
+}
