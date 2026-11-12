@@ -1,14 +1,21 @@
+version: '3.8'
+
 services:
-  thingsboard:
-    image: thingsboard/tb-postgres:3.7.0
-    container_name: smartoffice-tb
-    restart: unless-stopped
+  # 1. Custom Reverse-Engineered Mini-ThingsBoard Server (FastAPI + MQTT + SQLite)
+  mini-thingsboard:
+    build: ../backend
+    container_name: smart_office_core
     ports:
-      - "8080:9090"   # Web UI -> http://localhost:8080
-      - "1883:1883"   # MQTT (device access token)
-      - "7070:7070"   # Edge RPC
+      - "8000:8000"
+    restart: unless-stopped
+
+  # 2. Official ThingsBoard CE (Used for Phase 1 Reverse Engineering Reference)
+  thingsboard-reference:
+    image: thingsboard/tb-postgres:latest
+    container_name: tb_reference
+    ports:
+      - "8080:9090"
+      - "1883:1883"
     environment:
       TB_QUEUE_TYPE: in-memory
-    volumes:
-      - ./data:/data
-      - ./logs:/var/log/thingsboard
+    profiles: ["reference"]
