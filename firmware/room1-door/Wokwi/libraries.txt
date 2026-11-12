@@ -5,3 +5,5 @@ MFRC522
 ESP32Servo
 PubSubClient
 ArduinoJson
+Adafruit SSD1306
+Adafruit GFX Library
