@@ -25,8 +25,10 @@ float currentHum = 50.0;
 int currentLdr = 0;
 int lastPublishedLdr = -1000;
 
-bool autoMode = true;
-bool fanState = false;
+// DECOUPLED AUTO MODES: Lighting and Fan operate independently!
+bool autoFan   = true;
+bool autoLight = true;
+bool fanState   = false;
 bool lightState = false;
 
 uint32_t expectPulse(int pin, bool level) {
@@ -83,7 +85,6 @@ void applyActuators() {
   digitalWrite(PIN_LIGHT, lightState ? HIGH : LOW);
 }
 
-// Instant Telemetry Publisher
 void publishTelemetry() {
   if (!client.connected()) return;
   StaticJsonDocument<256> doc;
@@ -93,7 +94,9 @@ void publishTelemetry() {
   doc["light_level"] = currentLdr;
   doc["fan"] = fanState;
   doc["light"] = lightState;
-  doc["auto_mode"] = autoMode;
+  doc["auto_fan"] = autoFan;
+  doc["auto_light"] = autoLight;
+  doc["auto_mode"] = (autoFan && autoLight);
 
   char buf[256];
   serializeJson(doc, buf);
@@ -109,11 +112,22 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     String method = doc["method"].as<String>();
     bool param = doc["params"].as<bool>();
 
-    if (method == "setFan")           { autoMode = false; fanState = param; }
-    else if (method == "setLight")    { autoMode = false; lightState = param; }
-    else if (method == "setAutoMode") { autoMode = param; }
+    if (method == "setFan") {
+      autoFan = false;          // Only Fan goes to Manual; Light stays in Auto!
+      fanState = param;
+    } else if (method == "setLight") {
+      autoLight = false;        // Only Light goes to Manual; Fan stays in Auto!
+      lightState = param;
+    } else if (method == "setAutoFan") {
+      autoFan = param;          // Overheat Rule Engine only resets Fan to Auto!
+    } else if (method == "setAutoLight") {
+      autoLight = param;
+    } else if (method == "setAutoMode") {
+      autoFan = param;
+      autoLight = param;
+    }
     applyActuators();
-    publishTelemetry(); // Confirm state change back to Web Dashboard immediately!
+    publishTelemetry();
   }
 }
 
@@ -129,7 +143,7 @@ void setup() {
   WiFi.begin(ssid, password);
   client.setServer(mqtt_server, 1883);
   client.setCallback(mqttCallback);
-  Serial.println(">>> ZONE 2 READY <<<");
+  Serial.println(">>> ZONE 2 READY (Independent Auto-Fan & Auto-Light) <<<");
 }
 
 void loop() {
@@ -147,25 +161,32 @@ void loop() {
 
   unsigned long now = millis();
 
-  // 1. Fast Loop (Every 150ms): Read LDR & Push Immediately if Changed
+  // 1. Fast Loop (Every 150ms): Evaluate Fan & Light Independently!
   if (now - lastFastCheck >= 150) {
     lastFastCheck = now;
     currentLdr = analogRead(PIN_LDR);
     bool stateChanged = false;
 
-    if (autoMode) {
+    // Evaluate Fan ONLY if Fan is in Auto mode
+    if (autoFan) {
       bool newFan = (currentTemp > 28.0);
-      bool newLight = (currentLdr > 2000);
-
-      if (newFan != fanState || newLight != lightState) {
+      if (newFan != fanState) {
         fanState = newFan;
+        applyActuators();
+        stateChanged = true;
+      }
+    }
+
+    // Evaluate Light ONLY if Light is in Auto mode
+    if (autoLight) {
+      bool newLight = (currentLdr > 2000);
+      if (newLight != lightState) {
         lightState = newLight;
         applyActuators();
         stateChanged = true;
       }
     }
 
-    // If actuator flipped OR LDR slider moved significantly (> 100 units), publish right now!
     if (stateChanged || abs(currentLdr - lastPublishedLdr) > 100) {
       publishTelemetry();
     }
