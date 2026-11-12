@@ -1,1 +1,131 @@
+@app.get("/mobile", response_class=HTMLResponse)
+def serve_mobile_app():
+    return """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Smart Office Mobile</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-black text-white min-h-screen flex flex-col justify-between select-none font-sans pb-16">
+    <div class="bg-slate-900 px-5 py-4 border-b border-slate-800 flex justify-between items-center sticky top-0 z-10">
+        <div>
+            <h1 class="text-lg font-bold text-cyan-400">📱 SmartOffice Companion</h1>
+            <p id="m-sync" class="text-[11px] text-slate-400">Syncing...</p>
+        </div>
+        <button onclick="rpc('setAutoMode', true)" class="px-3 py-1 rounded-full text-xs font-bold bg-teal-600 text-white">Restore All Auto</button>
+    </div>
 
+    <div class="p-4 space-y-4">
+        <div id="m-alarm" class="hidden bg-rose-950 border-2 border-rose-500 rounded-2xl p-3.5 animate-pulse">
+            <div class="flex justify-between items-center mb-1">
+                <span class="text-xs font-extrabold text-rose-300 uppercase">🚨 SECURITY / HAZARD ALARM</span>
+                <button onclick="clearAlarms()" class="bg-rose-600 text-white text-[10px] font-bold px-2.5 py-1 rounded">CLEAR</button>
+            </div>
+            <p id="m-alarm-txt" class="text-xs text-rose-200 font-mono"></p>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+            <div>
+                <p class="text-xs text-slate-400 uppercase">Zone 1 Meeting Room</p>
+                <p id="m-pir" class="text-xl font-bold text-emerald-400 mt-0.5">✅ VACANT</p>
+            </div>
+            <div class="text-right">
+                <p class="text-xs text-slate-400">Last Staff Entry</p>
+                <p id="m-badge" class="text-xs font-bold text-cyan-300">None</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-3">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center">
+                <p class="text-[10px] text-slate-400 uppercase">Temp</p>
+                <p id="m-temp" class="text-xl font-bold text-rose-400 mt-1">--°C</p>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center">
+                <p class="text-[10px] text-slate-400 uppercase">Humidity</p>
+                <p id="m-hum" class="text-xl font-bold text-sky-400 mt-1">--%</p>
+            </div>
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center">
+                <p class="text-[10px] text-slate-400 uppercase">Brightness</p>
+                <p id="m-ldr" class="text-xl font-bold text-amber-400 mt-1">--</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+            <div class="p-4 rounded-2xl border border-slate-800 bg-slate-900">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="text-xl">❄️</span>
+                    <button onclick="rpc('setAutoFan', true)" class="text-[10px] bg-teal-700 px-2 py-0.5 rounded font-bold">AUTO</button>
+                </div>
+                <p class="font-bold text-sm">AC Ventilation</p>
+                <p id="m-fan-txt" class="text-xs text-cyan-400 mt-0.5 mb-2">OFF [AUTO]</p>
+                <button onclick="toggleFan()" class="w-full py-1.5 rounded bg-blue-600 text-xs font-bold">Toggle Manual</button>
+            </div>
+
+            <div class="p-4 rounded-2xl border border-slate-800 bg-slate-900">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="text-xl">💡</span>
+                    <button onclick="rpc('setAutoLight', true)" class="text-[10px] bg-teal-700 px-2 py-0.5 rounded font-bold">AUTO</button>
+                </div>
+                <p class="font-bold text-sm">Office Lights</p>
+                <p id="m-light-txt" class="text-xs text-cyan-400 mt-0.5 mb-2">OFF [AUTO]</p>
+                <button onclick="toggleLight()" class="w-full py-1.5 rounded bg-amber-500 text-slate-950 text-xs font-bold">Toggle Manual</button>
+            </div>
+        </div>
+
+        <button onclick="toggleSec()" id="btn-sec" class="w-full py-3 rounded-2xl border border-slate-700 bg-slate-900 font-bold text-sm">
+            🛡️ After-Hours Alarm: DISARMED
+        </button>
+    </div>
+
+    <script>
+        let fanState = false, lightState = false, secState = false;
+        async function rpc(method, params) {
+            await fetch('/api/rpc', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({method, params}) });
+            sync();
+        }
+        async function clearAlarms() { await fetch('/api/alarms/clear', { method: 'POST' }); sync(); }
+        function toggleFan() { rpc('setFan', !fanState); }
+        function toggleLight() { rpc('setLight', !lightState); }
+        function toggleSec() { rpc('setSecurityArmed', !secState); }
+
+        async function sync() {
+            try {
+                const res = await fetch('/api/telemetry/latest');
+                const d = await res.json();
+                const z2 = d.live.zone2, z1 = d.live.zone1;
+                fanState = z2.fan; lightState = z2.light; secState = z1.security_armed;
+
+                document.getElementById('m-sync').innerText = 'Live • ' + z2.updated_at;
+                document.getElementById('m-temp').innerText = z2.temperature.toFixed(1) + '°C';
+                document.getElementById('m-hum').innerText = z2.humidity.toFixed(0) + '%';
+                document.getElementById('m-ldr').innerText = z2.light_level;
+                document.getElementById('m-pir').innerText = z1.occupied ? '🚨 OCCUPIED' : '✅ VACANT';
+                document.getElementById('m-badge').innerText = z1.last_employee;
+
+                const af = z2.auto_fan !== undefined ? z2.auto_fan : z2.auto_mode;
+                const al = z2.auto_light !== undefined ? z2.auto_light : z2.auto_mode;
+                document.getElementById('m-fan-txt').innerText = (fanState ? '🟢 ON' : '⚪ OFF') + (af ? ' [AUTO]' : ' [MANUAL]');
+                document.getElementById('m-light-txt').innerText = (lightState ? '🟡 ON' : '⚪ OFF') + (al ? ' [AUTO]' : ' [MANUAL]');
+
+                const secBtn = document.getElementById('btn-sec');
+                secBtn.innerText = secState ? '🛡️ After-Hours Alarm: ARMED (Tap to Disarm)' : '🔓 After-Hours Alarm: DISARMED (Tap to Arm)';
+                secBtn.className = secState ? 'w-full py-3 rounded-2xl border border-rose-500 bg-rose-950 text-rose-300 font-bold text-sm' : 'w-full py-3 rounded-2xl border border-slate-700 bg-slate-900 font-bold text-sm';
+
+                const alBanner = document.getElementById('m-alarm');
+                if (d.alarms && d.alarms.length > 0) {
+                    alBanner.classList.remove('hidden');
+                    document.getElementById('m-alarm-txt').innerText = d.alarms[0].message;
+                } else {
+                    alBanner.classList.add('hidden');
+                }
+            } catch (e) {}
+        }
+        setInterval(sync, 500);
+        sync();
+    </script>
+</body>
+</html>
+"""
