@@ -1,1 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Office IoT Platform (Mini-ThingsBoard)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen font-sans p-4 md:p-8">
+    <div class="max-w-6xl mx-auto">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 border-b border-slate-700 pb-4">
+            <div>
+                <h1 class="text-2xl md:text-3xl font-bold text-cyan-400">🏢 Smart Office IoT Platform</h1>
+                <p class="text-slate-400 text-sm">Custom Reverse-Engineered ThingsBoard Server • Active Rule Engine</p>
+            </div>
+            <div class="mt-2 md:mt-0 flex items-center space-x-3">
+                <a href="/api/export/csv" class="bg-emerald-600 hover:bg-emerald-500 text-xs px-3 py-2 rounded font-bold">📥 Export RFID Excel (.CSV)</a>
+                <div class="text-xs bg-slate-800 px-3 py-2 rounded border border-slate-700">
+                    Sync: <span id="z2-time" class="text-amber-300 font-mono">--</span>
+                </div>
+            </div>
+        </div>
 
+        <div id="alarm-banner" class="hidden mb-6 bg-rose-950 border-2 border-rose-500 rounded-xl p-4 animate-pulse shadow-lg shadow-rose-950/50">
+            <div class="flex justify-between items-center mb-2">
+                <div class="flex items-center space-x-2">
+                    <span class="text-2xl">🚨</span>
+                    <h2 class="text-lg font-extrabold text-rose-300 uppercase tracking-wide">Active Rule Engine Alarms</h2>
+                </div>
+                <button onclick="clearAlarms()" class="bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold px-4 py-2 rounded-lg shadow">
+                    ✓ Acknowledge & Clear Alarms
+                </button>
+            </div>
+            <div id="alarm-list" class="space-y-1 text-sm font-mono text-rose-200"></div>
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div class="bg-slate-800 p-4 rounded-xl border border-slate-700">
+                <p class="text-slate-400 text-xs uppercase">Temperature (Zone 2)</p>
+                <p id="val-temp" class="text-3xl font-bold text-rose-400 mt-1">-- °C</p>
+                <p class="text-[11px] text-slate-500 mt-1">Auto Fan: >28°C | Alarm: >35°C</p>
+            </div>
+            <div class="bg-slate-800 p-4 rounded-xl border border-slate-700">
+                <p class="text-slate-400 text-xs uppercase">Humidity (Zone 2)</p>
+                <p id="val-hum" class="text-3xl font-bold text-sky-400 mt-1">-- %</p>
+            </div>
+            <div class="bg-slate-800 p-4 rounded-xl border border-slate-700">
+                <p class="text-slate-400 text-xs uppercase">Ambient Light (LDR)</p>
+                <p id="val-ldr" class="text-3xl font-bold text-amber-400 mt-1">--</p>
+                <p class="text-[11px] text-slate-500 mt-1">Auto Light Threshold: > 2000</p>
+            </div>
+            <div class="bg-slate-800 p-4 rounded-xl border border-slate-700">
+                <p class="text-slate-400 text-xs uppercase">Meeting Room (PIR)</p>
+                <p id="val-pir" class="text-2xl font-bold text-emerald-400 mt-2">VACANT</p>
+                <p id="val-sec" class="text-[11px] text-slate-400 mt-1">Security: DISARMED</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+            <div class="bg-slate-800 p-5 rounded-xl border border-slate-700 flex flex-col justify-between">
+                <div>
+                    <h2 class="text-lg font-semibold text-white mb-1">⚡ Decoupled RPC Controls</h2>
+                    <p class="text-xs text-slate-400 mb-4">Fan and Light operate on independent Auto/Manual state machines</p>
+                    
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between bg-slate-900 p-3 rounded-lg border border-slate-700">
+                            <div>
+                                <p class="font-medium text-sm">🛡️ After-Hours PIR Alarm</p>
+                                <p id="status-sec" class="text-xs text-slate-400">Status: DISARMED</p>
+                            </div>
+                            <div class="space-x-1">
+                                <button onclick="sendRpc('setSecurityArmed', true)" class="bg-rose-600 hover:bg-rose-500 text-xs px-2.5 py-1.5 rounded font-bold">ARM</button>
+                                <button onclick="sendRpc('setSecurityArmed', false)" class="bg-slate-700 hover:bg-slate-600 text-xs px-2.5 py-1.5 rounded font-bold">DISARM</button>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between bg-slate-900 p-3 rounded-lg">
+                            <div>
+                                <p class="font-medium text-sm">❄️ AC Ventilation Fan</p>
+                                <p id="status-fan" class="text-xs text-cyan-400">OFF [AUTO]</p>
+                            </div>
+                            <div class="space-x-1">
+                                <button onclick="sendRpc('setFan', true)" class="bg-blue-600 hover:bg-blue-500 text-xs px-2.5 py-1.5 rounded font-bold">ON</button>
+                                <button onclick="sendRpc('setFan', false)" class="bg-slate-700 hover:bg-slate-600 text-xs px-2.5 py-1.5 rounded font-bold">OFF</button>
+                                <button onclick="sendRpc('setAutoFan', true)" class="bg-teal-600 hover:bg-teal-500 text-xs px-2.5 py-1.5 rounded font-bold">AUTO</button>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between bg-slate-900 p-3 rounded-lg">
+                            <div>
+                                <p class="font-medium text-sm">💡 Workspace Lighting</p>
+                                <p id="status-light" class="text-xs text-cyan-400">OFF [AUTO]</p>
+                            </div>
+                            <div class="space-x-1">
+                                <button onclick="sendRpc('setLight', true)" class="bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs px-2.5 py-1.5 rounded font-bold">ON</button>
+                                <button onclick="sendRpc('setLight', false)" class="bg-slate-700 hover:bg-slate-600 text-xs px-2.5 py-1.5 rounded font-bold">OFF</button>
+                                <button onclick="sendRpc('setAutoLight', true)" class="bg-teal-600 hover:bg-teal-500 text-xs px-2.5 py-1.5 rounded font-bold">AUTO</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-slate-800 p-5 rounded-xl border border-slate-700 lg:col-span-2">
+                <h2 class="text-lg font-semibold text-white mb-2">📈 Real-Time Climate Telemetry</h2>
+                <canvas id="telemetryChart" height="130"></canvas>
+            </div>
+        </div>
+
+        <div class="bg-slate-800 p-5 rounded-xl border border-slate-700">
+            <div class="flex justify-between items-center mb-3">
+                <h2 class="text-lg font-semibold text-white">🔐 Zone 1: Employee RFID Access & Security Logs</h2>
+                <span id="z1-time" class="text-xs text-slate-400">Last event: --</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-slate-900 text-slate-400 uppercase text-xs">
+                        <tr>
+                            <th class="p-3">Time</th>
+                            <th class="p-3">Card UID</th>
+                            <th class="p-3">Employee Name</th>
+                            <th class="p-3">Authorization</th>
+                            <th class="p-3">Servo Lock</th>
+                        </tr>
+                    </thead>
+                    <tbody id="rfid-table" class="divide-y divide-slate-700">
+                        <tr><td colspan="5" class="p-3 text-slate-500">Type 'tap' or 'hack' in Wokwi Zone 1 Serial Monitor...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let lastAlarmCount = 0;
+
+        function playAlarmSound() {
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(880, ctx.currentTime);
+                osc.frequency.setValueAtTime(440, ctx.currentTime + 0.15);
+                gain.gain.setValueAtTime(0.15, ctx.currentTime);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.35);
+            } catch (e) {}
+        }
+
+        const ctx = document.getElementById('telemetryChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'Temp (°C)', data: [], borderColor: '#fb7185', tension: 0.3 },
+                    { label: 'Humidity (%)', data: [], borderColor: '#38bdf8', tension: 0.3 }
+                ]
+            },
+            options: {
+                responsive: true,
+                scales: { y: { beginAtZero: false, grid: { color: '#334155' } }, x: { grid: { color: '#334155' } } },
+                plugins: { legend: { labels: { color: '#e2e8f0' } } }
+            }
+        });
+
+        async function sendRpc(method, params) {
+            await fetch('/api/rpc', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ method, params })
+            });
+            fetchData();
+        }
+
+        async function clearAlarms() {
+            await fetch('/api/alarms/clear', { method: 'POST' });
+            lastAlarmCount = 0;
+            fetchData();
+        }
+
+        async function fetchData() {
+            try {
+                const res = await fetch('/api/telemetry/latest');
+                const data = await res.json();
+                const z2 = data.live.zone2;
+                const z1 = data.live.zone1;
+
+                document.getElementById('val-temp').innerText = z2.temperature.toFixed(1) + ' °C';
+                document.getElementById('val-hum').innerText = z2.humidity.toFixed(1) + ' %';
+                document.getElementById('val-ldr').innerText = z2.light_level;
+                document.getElementById('z2-time').innerText = z2.updated_at;
+                document.getElementById('z1-time').innerText = 'Last sync: ' + z1.updated_at;
+
+                const pirEl = document.getElementById('val-pir');
+                pirEl.innerText = z1.occupied ? '🚨 OCCUPIED' : '✅ VACANT';
+                pirEl.className = z1.occupied ? 'text-2xl font-bold text-amber-400 mt-2' : 'text-2xl font-bold text-emerald-400 mt-2';
+
+                document.getElementById('val-sec').innerText = 'Security: ' + (z1.security_armed ? '🛡️ ARMED' : '🔓 DISARMED');
+                document.getElementById('status-sec').innerText = 'Status: ' + (z1.security_armed ? '🛡️ ARMED (Active)' : '🔓 DISARMED');
+
+                const af = z2.auto_fan !== undefined ? z2.auto_fan : z2.auto_mode;
+                const al = z2.auto_light !== undefined ? z2.auto_light : z2.auto_mode;
+
+                document.getElementById('status-fan').innerText = (z2.fan ? '🟢 ON' : '⚪ OFF') + (af ? ' • 🤖 AUTO' : ' • 🖐️ MANUAL');
+                document.getElementById('status-light').innerText = (z2.light ? '🟡 ON' : '⚪ OFF') + (al ? ' • 🤖 AUTO' : ' • 🖐️ MANUAL');
+
+                const banner = document.getElementById('alarm-banner');
+                if (data.alarms && data.alarms.length > 0) {
+                    banner.classList.remove('hidden');
+                    if (data.alarms.length > lastAlarmCount) {
+                        playAlarmSound();
+                    }
+                    lastAlarmCount = data.alarms.length;
+                    document.getElementById('alarm-list').innerHTML = data.alarms.map(a =>
+                        `<div>[${a.time}] <b>[${a.severity}] ${a.source}:</b> ${a.message}</div>`
+                    ).join('');
+                } else {
+                    banner.classList.add('hidden');
+                    lastAlarmCount = 0;
+                }
+
+                chart.data.labels = data.history.map(h => h.time);
+                chart.data.datasets[0].data = data.history.map(h => h.temp);
+                chart.data.datasets[1].data = data.history.map(h => h.hum);
+                chart.update('none');
+
+                if (data.access_logs.length > 0) {
+                    document.getElementById('rfid-table').innerHTML = data.access_logs.map(log => `
+                        <tr>
+                            <td class="p-3 font-mono text-xs">${log.time}</td>
+                            <td class="p-3 font-mono text-cyan-300">${log.badge}</td>
+                            <td class="p-3 font-medium">${log.name}</td>
+                            <td class="p-3"><span class="px-2 py-1 rounded text-xs font-bold ${log.status === 'GRANTED' ? 'bg-emerald-900 text-emerald-300' : 'bg-rose-900 text-rose-300'}">${log.status}</span></td>
+                            <td class="p-3 text-xs">${log.door}</td>
+                        </tr>
+                    `).join('');
+                }
+            } catch (e) {}
+        }
+
+        setInterval(fetchData, 500);
+        fetchData();
+    </script>
+</body>
+</html>
+"""
