@@ -1,36 +1,111 @@
 #include <WiFi.h>
 #include <SPI.h>
+#include <Wire.h>
 #include <MFRC522.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 
-// Match your MFRC522 SPI pins
-#define PIN_SCK     4
-#define PIN_MISO    5
-#define PIN_MOSI    6
-#define PIN_SS      7   // Wired to MFRC522 "SDA"
-#define PIN_RST     8
+// MFRC522 SPI Pins
+#define PIN_SCK       4
+#define PIN_MISO      5
+#define PIN_MOSI      6
+#define PIN_SS        7
+#define PIN_RST       8
 
-#define PIN_PIR     1
-#define PIN_BUZZER  2
-#define PIN_SERVO   18
+// Sensor & Actuator Pins
+#define PIN_PIR       1
+#define PIN_BUZZER    2
+#define PIN_SERVO     18
+
+// SSD1306 I2C OLED Pins
+#define PIN_OLED_SDA  15
+#define PIN_OLED_SCL  16
+#define SCREEN_WIDTH  128
+#define SCREEN_HEIGHT 64
 
 const char* ssid = "Wokwi-GUEST";
 const char* password = "";
 const char* mqtt_server = "broker.hivemq.com";
 const char* topic_telemetry = "finn_smart_office/v1/devices/me/telemetry";
 
-const String AUTHORIZED_UID = "01020304"; // Default Blue Card
-
 MFRC522 mfrc522(PIN_SS, PIN_RST);
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 WiFiClient espClient;
 PubSubClient client(espClient);
 
 unsigned long unlockTimestamp = 0;
 bool isDoorUnlocked = false;
-int lastPirState = -1; // -1 forces an immediate sync on startup
+int lastPirState = -1;
 unsigned long lastMqttRetry = 0;
 unsigned long lastHeartbeat = 0;
+bool oledReady = false;
+
+// Employee Name Lookup on the Edge Node
+String getEmployeeName(String uid) {
+  if (uid == "01020304") return "Member 1 (Lead Eng)";
+  if (uid == "11223344") return "Member 2 (Cloud)";
+  if (uid == "55667788") return "Member 3 (App)";
+  return "";
+}
+
+// Draw Standby Screen on OLED
+void showStandbyScreen() {
+  if (!oledReady) return;
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+
+  // Top Header Bar
+  display.setTextSize(1);
+  display.setCursor(10, 0);
+  display.println("SMART OFFICE - Z1");
+  display.drawLine(0, 10, 128, 10, SSD1306_WHITE);
+
+  // Door Status
+  display.setCursor(0, 16);
+  display.print("Door: ");
+  display.println(isDoorUnlocked ? "UNLOCKED" : "LOCKED");
+
+  // Meeting Room PIR Status
+  display.setCursor(0, 28);
+  display.print("Room: ");
+  display.println(digitalRead(PIN_PIR) == HIGH ? "OCCUPIED" : "VACANT");
+
+  // Bottom Prompt
+  display.drawRect(0, 44, 128, 20, SSD1306_WHITE);
+  display.setCursor(14, 50);
+  display.println("TAP RFID BADGE...");
+  display.display();
+}
+
+// Draw Card Swipe Result on OLED
+void showSwipeScreen(String uid, String empName, bool authorized) {
+  if (!oledReady) return;
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println(authorized ? ">> ACCESS GRANTED <<" : "!! ACCESS DENIED !!");
+  display.drawLine(0, 10, 128, 10, SSD1306_WHITE);
+
+  display.setCursor(0, 18);
+  if (authorized) {
+    display.println("Welcome:");
+    display.setCursor(0, 30);
+    display.println(empName);
+    display.setCursor(0, 48);
+    display.println("Door: UNLOCKED (4s)");
+  } else {
+    display.println("Unauthorized UID:");
+    display.setCursor(0, 30);
+    display.println(uid);
+    display.setCursor(0, 48);
+    display.println("SECURITY ALERT SENT!");
+  }
+  display.display();
+}
 
 void writeServo(int angle) {
   int pulseWidth = map(angle, 0, 180, 500, 2400);
@@ -55,9 +130,13 @@ void publishPirState(int state) {
 
 void handleCardSwipe(String uid) {
   uid.toUpperCase();
-  bool authorized = (uid == AUTHORIZED_UID);
+  String empName = getEmployeeName(uid);
+  bool authorized = (empName.length() > 0);
   
   Serial.printf("\n[CARD SCANNED] UID: %s -> %s\n", uid.c_str(), authorized ? "GRANTED" : "DENIED");
+
+  // Update OLED Display Immediately
+  showSwipeScreen(uid, empName, authorized);
 
   if (authorized) {
     writeServo(90);
@@ -65,7 +144,9 @@ void handleCardSwipe(String uid) {
     isDoorUnlocked = true;
     unlockTimestamp = millis();
   } else {
-    tone(PIN_BUZZER, 400, 150);
+    tone(PIN_BUZZER, 350, 400);
+    isDoorUnlocked = true; // Use 4s timer to return OLED to standby
+    unlockTimestamp = millis();
   }
 
   if (client.connected()) {
@@ -90,6 +171,16 @@ void setup() {
   pinMode(PIN_SERVO, OUTPUT);
   writeServo(0);
 
+  // Initialize I2C OLED on GPIO 15 (SDA) and GPIO 16 (SCL)
+  Wire.begin(PIN_OLED_SDA, PIN_OLED_SCL);
+  if (display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    oledReady = true;
+    showStandbyScreen();
+    Serial.println("[OLED] SSD1306 Display Initialized on GPIO 15/16!");
+  } else {
+    Serial.println("[WARN] OLED not found - check SDA(15) & SCL(16) wires.");
+  }
+
   pinMode(PIN_SS, OUTPUT);
   digitalWrite(PIN_SS, HIGH);
   pinMode(PIN_RST, OUTPUT);
@@ -100,7 +191,7 @@ void setup() {
 
   WiFi.begin(ssid, password);
   client.setServer(mqtt_server, 1883);
-  Serial.println(">>> ZONE 1 READY <<<");
+  Serial.println(">>> ZONE 1 READY (Type 'tap', 'tap2', or 'hack' in Serial Monitor) <<<");
 }
 
 void loop() {
@@ -110,13 +201,13 @@ void loop() {
       String id = "ESP32S3_Z1_" + String(random(0xffff), HEX);
       if (client.connect(id.c_str())) {
         Serial.println("[MQTT] Zone 1 Connected!");
-        publishPirState(digitalRead(PIN_PIR)); // Sync immediately on connect
+        publishPirState(digitalRead(PIN_PIR));
       }
     }
     client.loop();
   }
 
-  // 1. RFID Check
+  // 1. Check Physical/Wokwi RFID Reader
   if (mfrc522.PICC_IsNewCardPresent() && mfrc522.PICC_ReadCardSerial()) {
     String cardUid = "";
     for (byte i = 0; i < mfrc522.uid.size; i++) {
@@ -128,28 +219,34 @@ void loop() {
     mfrc522.PCD_StopCrypto1();
   }
 
+  // Serial Test Commands for All Team Members + Hacker Card
   if (Serial.available()) {
     String cmd = Serial.readStringUntil('\n');
     cmd.trim();
-    if (cmd.equalsIgnoreCase("tap")) handleCardSwipe("01020304");
+    if (cmd.equalsIgnoreCase("tap"))  handleCardSwipe("01020304"); // Finn
+    if (cmd.equalsIgnoreCase("tap2")) handleCardSwipe("11223344"); // Member 2
+    if (cmd.equalsIgnoreCase("tap3")) handleCardSwipe("55667788"); // Member 3
+    if (cmd.equalsIgnoreCase("hack")) handleCardSwipe("DEADBEEF"); // Intruder!
   }
 
-  // 2. Door Auto-Lock Timer (4s)
+  // 2. Door Auto-Lock & OLED Standby Reset Timer (4s)
   if (isDoorUnlocked && (millis() - unlockTimestamp >= 4000)) {
     writeServo(0);
     isDoorUnlocked = false;
-    Serial.println("[DOOR] Relocked.");
+    showStandbyScreen();
+    Serial.println("[DOOR] Relocked & OLED reset to standby.");
   }
 
-  // 3. Instant PIR Motion Detection + MQTT Publish
+  // 3. Instant PIR Motion Detection + OLED Update
   int pirState = digitalRead(PIN_PIR);
   if (pirState != lastPirState) {
     lastPirState = pirState;
-    Serial.printf("[PIR] Room status: %s (Published to MQTT)\n", pirState == HIGH ? "OCCUPIED" : "VACANT");
+    Serial.printf("[PIR] Room status: %s\n", pirState == HIGH ? "OCCUPIED" : "VACANT");
+    if (!isDoorUnlocked) showStandbyScreen();
     publishPirState(pirState);
   }
 
-  // 4. Periodic 3-second heartbeat so Dashboard stays synced
+  // 4. Periodic 3-second MQTT heartbeat
   if (millis() - lastHeartbeat >= 3000) {
     lastHeartbeat = millis();
     publishPirState(pirState);
