@@ -1,2 +1,0 @@
-run both simulations (zone 1 + zone 2) in wokwi, go to "https://smart-office-iot-cloud.onrender.com" to view web dashboard, 
-for desktop app run "desktop_app.py"
