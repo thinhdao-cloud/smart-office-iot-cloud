@@ -118,7 +118,7 @@ if __name__ == "__main__":
     print("\n" + "="*65)
     print("🤖 SMART OFFICE MOCK HARDWARE SIMULATOR RUNNING")
     print("Type a command below and press Enter to test alarms & events:")
-    print("  tap    -> Swipe Authorized Card 01020304 (Finn)")
+    print("  tap    -> Swipe Authorized Card 01020304 (Member 1)")
     print("  tap2   -> Swipe Authorized Card 11223344 (Member 2)")
     print("  hack   -> Swipe Unauthorized Card DEADBEEF (Triggers Alarm!)")
     print("  fire   -> Spike Zone 2 Temp to 38.5°C (Triggers Overheat Alarm!)")
