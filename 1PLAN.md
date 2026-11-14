@@ -21,7 +21,7 @@
 | **Servo Door Lock** | `GPIO 18` | Custom microsecond pulse driver |
 
 * **Serial Monitor Test Commands (Zone 1):**
-  - Type `tap` -> Simulates Authorized Card `01020304` (Finn)
+  - Type `tap` -> Simulates Authorized Card `01020304` (Member 1)
   - Type `tap2` -> Simulates Authorized Card `11223344` (Member 2)
   - Type `tap3` -> Simulates Authorized Card `55667788` (Member 3)
   - Type `hack` -> Simulates Unauthorized Card `DEADBEEF` (Triggers Security Alarm!)
