@@ -139,32 +139,3 @@ If no one has the Wokwi browser tabs open, run:
 python backend/mock_nodes.py
 ```
 This script publishes realistic sensor telemetry every 3 seconds and lets you type `tap`, `hack`, `fire`, `cool`, or `pir` in the terminal to test all alarms and dashboards.
-
----
-
-## 6. Division of Responsibilities While Finn is Away
-
-* **Teammate 2 (Cloud Deployment & Official ThingsBoard Reference):**
-  1. Deploy `backend/server.py` to Render.com and share the live `https://...onrender.com` URL in the group chat.
-  2. Create a free account at [thingsboard.cloud](https://thingsboard.cloud), create a reference device, and take screenshots of its Rule Chain and Swagger UI for **Chapter 2 (Reverse Engineering)** of our report.
-  3. *(Optional)* Paste your `TB_CLOUD_TOKEN` into `server.py` so our custom server forwards live telemetry to `thingsboard.cloud` simultaneously for a side-by-side demo during the defense.
-
-* **Teammate 3 (Client Polish, Attendance CSV & Documentation):**
-  1. Update `EMPLOYEE_DIRECTORY` in `backend/server.py` with our real full names and student IDs.
-  2. Test the native Android `.apk` / iOS app, Windows Desktop App (`desktop_app.py`), and the **Export RFID Excel (`.CSV`)** button.
-  3. Compile the **Main Project Report (Word + Slides)** and the **AI-Augmented SDLC Methodology Report** using the 7 Engineering Log entries below.
-
----
-
-## 7. AI-Augmented SDLC Engineering Log (Include in AI Methodology Report)
-Use these **7 real hardware/software engineering issues** we diagnosed and resolved as proof of human-in-the-loop verification:
-
-| Log ID | SDLC Phase | Subsystem | Initial AI / System Issue Detected | Engineering Root Cause & Resolution |
-| :--- | :--- | :--- | :--- | :--- |
-| **PL-01** | Phase 3 (Firmware) | Zone 1 ESP32-S3 SPI | MFRC522 failed to initialize on standard GPIOs 11–13 | GPIOs 11–13 are reserved for internal Octal SPI Flash on ESP32-S3. Remapped hardware SPI to GPIOs `4, 5, 6, 7, 8`. |
-| **PL-02** | Phase 3 (Firmware) | Zone 1 Servo Driver | `ESP32Servo` library caused timer conflict with buzzer/MQTT | Replaced external servo library with a deterministic microsecond pulse driver (`moveServo(angle)`) on `GPIO 18`. |
-| **PL-03** | Phase 3 (Firmware) | Zone 2 DHT22 | Checksum/timing timeouts during active Wi-Fi transmission | Implemented an interrupt-safe (`noInterrupts()`) pulse-width ratio reader with a 20ms start signal on `GPIO 4`. |
-| **PL-04** | Phase 3 (Integration) | Wokwi $\leftrightarrow$ FastAPI | Background browser tab throttling delayed RPC visual feedback | Added immediate event-driven MQTT publishing (`<150ms`) on ESP32 and **Optimistic State Synchronization** (`qos=1, retain=True`) in FastAPI. |
-| **PL-05** | Phase 3 (Database) | SQLite Persistence | `OperationalError: no such column: employee_name` after schema upgrade | Added automated non-destructive `ALTER TABLE` schema migration inside `init_db()`. |
-| **PL-06** | Phase 3 (Rule Engine) | Overheat Hazard Rule | Forcing `setFan(true)` locked Zone 2 in Manual Mode permanently | Changed emergency rule action to `setAutoFan(true)` + `fan=true` so cooling automatically turns off once temperature drops below $28^\circ\text{C}$. |
-| **PL-07** | Phase 4 (Verification) | Zone 2 State Machine | Toggling Office Lights manually disabled automatic AC Fan control | Decoupled single `autoMode` boolean into independent `autoFan` and `autoLight` finite state machines across Firmware, Backend, Web, Desktop, and Flutter Mobile. |
