@@ -56,7 +56,7 @@ Per the instructor's requirement, we did **not** rely solely on a black-box SaaS
 ## 3. Hardware Pinout & Wokwi Simulation Guide (`ESP32-S3`)
 
 ### 🔗 Live Wokwi Simulation Links
-* **Zone 1 (Entrance & Meeting Room):** `[PASTE_YOUR_WOKWI_ZONE_1_SHARE_LINK_HERE]`
+* **Zone 1 (Entrance & Meeting Room):** `https://wokwi.com/projects/479794303950601217`
 * **Zone 2 (Main Office Workspace):** `[PASTE_YOUR_WOKWI_ZONE_2_SHARE_LINK_HERE]`
 
 ### Zone 1: Entrance & Meeting Room (`firmware/room1-door/`)
