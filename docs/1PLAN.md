@@ -69,7 +69,7 @@ Per the instructor's requirement, we did **not** rely solely on a black-box SaaS
 | **SG90 Servo Door Lock** | `GPIO 18` | Custom microsecond pulse driver (`0°` Locked, `90°` Unlocked) |
 
 * **Zone 1 Serial Monitor Test Commands (Type in Wokwi Serial Monitor):**
-  * `tap` $\rightarrow$ Authorized Card `01020304` (*Finn - Lead Embedded Eng*) $\rightarrow$ Unlocks Door + Logs Attendance
+  * `tap` $\rightarrow$ Authorized Card `01020304` (*Member 1 - Lead Embedded Eng*) $\rightarrow$ Unlocks Door + Logs Attendance
   * `tap2` $\rightarrow$ Authorized Card `11223344` (*Member 2 - Cloud Architect*) $\rightarrow$ Unlocks Door + Logs Attendance
   * `tap3` $\rightarrow$ Authorized Card `55667788` (*Member 3 - Client Developer*) $\rightarrow$ Unlocks Door + Logs Attendance
   * `hack` $\rightarrow$ Unauthorized Card `DEADBEEF` $\rightarrow$ Keeps Door Locked + Triggers Red Security Alarm!
@@ -106,7 +106,7 @@ Per the instructor's requirement, we did **not** rely solely on a black-box SaaS
 
 ## 5. Step-by-Step Guide: How Teammates Run & Deploy Everything
 
-### A. Deploying the Cloud Server 24/7 on Render.com (Teammate 2)
+### A. Deploying the Cloud Server 24/7 on Render.com 
 1. Sign in to [Render.com](https://render.com) using GitHub and click **New +** $\rightarrow$ **Web Service**.
 2. Connect this GitHub repository:
    * **Root Directory:** `backend`
@@ -124,7 +124,7 @@ Per the instructor's requirement, we did **not** rely solely on a black-box SaaS
    python web/desktop_app.py
    ```
 
-### C. Installing the Mobile App on Android & iPhone (Teammate 3)
+### C. Installing the Mobile App on Android & iPhone 
 * **For Android Phones (Native Flutter `.apk`):**
   1. Go to [FlutLab.io](https://flutlab.io/), create a project, and paste `mobile_app/pubspec.yaml` and `mobile_app/lib/main.dart`.
   2. Click **Build** $\rightarrow$ **Build Android APK** (select **`android-arm64`** for modern Android phones like Samsung S20 FE, or **`android-all`** for universal support).
