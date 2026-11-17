@@ -34,7 +34,7 @@ smart-office-repo/
 ├── infra/
 │   └── docker-compose.yml   # Containerized deployment & ThingsBoard CE reference setup
 └── docs/
-    └── PLAN.md              # This Master Handoff & Architecture Guide
+    └── 1PLAN.md              # This Master Handoff & Architecture Guide
 ```
 
 ---
