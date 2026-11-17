@@ -57,7 +57,7 @@ Per the instructor's requirement, we did **not** rely solely on a black-box SaaS
 
 ### 🔗 Live Wokwi Simulation Links
 * **Zone 1 (Entrance & Meeting Room):** `https://wokwi.com/projects/479794303950601217`
-* **Zone 2 (Main Office Workspace):** `[PASTE_YOUR_WOKWI_ZONE_2_SHARE_LINK_HERE]`
+* **Zone 2 (Main Office Workspace):** `https://wokwi.com/projects/479794624151188481`
 
 ### Zone 1: Entrance & Meeting Room (`firmware/room1-door/`)
 | Component | ESP32-S3 Pin | Engineering Notes |
