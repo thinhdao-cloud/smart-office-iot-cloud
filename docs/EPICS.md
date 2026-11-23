@@ -46,8 +46,8 @@ Trạng thái: ✅ đã có trong repo · 🟡 chạy được nhưng còn việ
   - Đặt `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` để bật thông báo.
 - **Còn (kỹ thuật):**
   - Broker công khai không xác thực → vẫn publish thẳng lệnh vào topic được, API key không chặn được đường này. Muốn chặn: HiveMQ Cloud free (user/pass + TLS), sửa cả firmware, server, `mock_nodes.py`. Tối thiểu: ghi vào phần hạn chế của báo cáo.
-  - Render free tự ngủ khi không có truy cập (lần truy cập đầu chậm).
-  - Cột `timestamp` chỉ lưu giờ (`HH:MM:SS`), không có ngày → báo cáo điểm danh nhiều ngày sẽ lẫn nhau.
+  - Render free tự ngủ khi không có truy cập (lần truy cập đầu chậm) → có thể dùng `/api/health` với dịch vụ ping định kỳ.
+- **Đã thêm:** lưu ngày + giờ theo giờ Việt Nam (trước chỉ lưu giờ, và theo UTC trên Render); `GET /api/health`.
 
 ## E4 – Web dashboard + PWA ✅
 Server phục vụ sẵn `/` (dashboard admin, Chart.js, RPC, xuất CSV) và `/mobile` (PWA cho iPhone). `web/index.html`, `web/web_mobile.html` là bản tách ra.

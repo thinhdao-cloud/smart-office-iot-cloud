@@ -7,7 +7,7 @@ import socket
 import threading
 import urllib.request
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse
@@ -34,6 +34,22 @@ if USE_POSTGRES:
 # Shared secret for control endpoints (ThingsBoard JWT/credential check
 # equivalent). Empty = auth disabled, e.g. local development.
 API_KEY = os.environ.get("API_KEY", "")
+
+# Render servers run in UTC; store and show office local time instead.
+# Vietnam = UTC+7 (no daylight saving), override with TZ_OFFSET_HOURS.
+LOCAL_TZ = timezone(timedelta(hours=float(os.environ.get("TZ_OFFSET_HOURS", 7))))
+STARTED_AT = time.time()
+
+def now_local() -> datetime:
+    return datetime.now(LOCAL_TZ)
+
+def db_timestamp() -> str:
+    """Full date + time for storage, so multi-day attendance logs stay distinct."""
+    return now_local().strftime("%Y-%m-%d %H:%M:%S")
+
+def short_time(ts: str) -> str:
+    """Display time only; works for new 'YYYY-MM-DD HH:MM:SS' and legacy 'HH:MM:SS' rows."""
+    return (ts or "")[-8:]
 
 # Notification channel (ThingsBoard "Notification Center" equivalent).
 # Disabled when either variable is missing.
@@ -170,7 +186,7 @@ def send_notification(text: str):
     threading.Thread(target=_post_telegram, args=(text,), daemon=True).start()
 
 def trigger_alarm(severity: str, source_node: str, message: str):
-    now_str = datetime.now().strftime("%H:%M:%S")
+    now_str = db_timestamp()
     with get_db() as c:
         c.execute('''INSERT INTO system_alarms (timestamp, severity, source_node, message, active)
                      VALUES (?, ?, ?, ?, 1)''', (now_str, severity, source_node, message))
@@ -228,7 +244,8 @@ def on_connect(client, userdata, flags, rc, properties=None):
 def on_message(client, userdata, msg):
     try:
         payload = json.loads(msg.payload.decode("utf-8"))
-        now_str = datetime.now().strftime("%H:%M:%S")
+        db_ts = db_timestamp()
+        now_str = short_time(db_ts)
         node = payload.get("node", "")
 
         if node == "zone2_workspace":
@@ -246,7 +263,7 @@ def on_message(client, userdata, msg):
                 c.execute('''INSERT INTO climate_telemetry
                              (timestamp, temperature, humidity, light_level, fan, light, auto_mode)
                              VALUES (?, ?, ?, ?, ?, ?, ?)''',
-                          (now_str, live_state["zone2"]["temperature"], live_state["zone2"]["humidity"],
+                          (db_ts, live_state["zone2"]["temperature"], live_state["zone2"]["humidity"],
                            live_state["zone2"]["light_level"], int(live_state["zone2"]["fan"]),
                            int(live_state["zone2"]["light"]), int(live_state["zone2"]["auto_mode"])))
 
@@ -268,7 +285,7 @@ def on_message(client, userdata, msg):
 
                 with get_db() as c:
                     c.execute('''INSERT INTO access_logs (timestamp, badge_id, employee_name, access_status, door_state)
-                                 VALUES (?, ?, ?, ?, ?)''', (now_str, badge, emp_name, access, door))
+                                 VALUES (?, ?, ?, ?, ?)''', (db_ts, badge, emp_name, access, door))
 
         evaluate_rule_engine(node, payload)
 
@@ -292,13 +309,14 @@ class RpcCommand(BaseModel):
 def get_latest_telemetry():
     with get_db() as c:
         c.execute("SELECT timestamp, temperature, humidity, light_level FROM climate_telemetry ORDER BY id DESC LIMIT 15")
-        history = [{"time": r[0], "temp": r[1], "hum": r[2], "ldr": r[3]} for r in reversed(c.fetchall())]
+        # "time" stays HH:MM:SS for existing clients; "timestamp" carries the full date
+        history = [{"time": short_time(r[0]), "timestamp": r[0], "temp": r[1], "hum": r[2], "ldr": r[3]} for r in reversed(c.fetchall())]
 
         c.execute("SELECT timestamp, badge_id, employee_name, access_status, door_state FROM access_logs ORDER BY id DESC LIMIT 8")
-        logs = [{"time": r[0], "badge": r[1], "name": r[2], "status": r[3], "door": r[4]} for r in c.fetchall()]
+        logs = [{"time": short_time(r[0]), "timestamp": r[0], "badge": r[1], "name": r[2], "status": r[3], "door": r[4]} for r in c.fetchall()]
 
         c.execute("SELECT id, timestamp, severity, source_node, message FROM system_alarms WHERE active = 1 ORDER BY id DESC LIMIT 5")
-        alarms = [{"id": r[0], "time": r[1], "severity": r[2], "source": r[3], "message": r[4]} for r in c.fetchall()]
+        alarms = [{"id": r[0], "time": short_time(r[1]), "timestamp": r[1], "severity": r[2], "source": r[3], "message": r[4]} for r in c.fetchall()]
 
     return {
         "live": live_state,
@@ -328,7 +346,7 @@ def send_rpc_command(cmd: RpcCommand):
         live_state["zone2"]["auto_light"] = cmd.params
 
     live_state["zone2"]["auto_mode"] = (live_state["zone2"]["auto_fan"] and live_state["zone2"]["auto_light"])
-    live_state["zone2"]["updated_at"] = datetime.now().strftime("%H:%M:%S")
+    live_state["zone2"]["updated_at"] = now_local().strftime("%H:%M:%S")
     payload = json.dumps({"method": cmd.method, "params": cmd.params})
     mqtt_client.publish(TOPIC_RPC_PUB, payload, qos=1, retain=True)
     return {"status": "sent", "command": cmd.model_dump()}
@@ -338,6 +356,23 @@ def clear_all_alarms():
     with get_db() as c:
         c.execute("UPDATE system_alarms SET active = 0")
     return {"status": "cleared"}
+
+@app.get("/api/health")
+def health_check():
+    """Liveness probe for Render / uptime monitors (ThingsBoard actuator health equivalent)."""
+    db_ok = True
+    try:
+        with get_db() as c:
+            c.execute("SELECT 1").fetchall()
+    except Exception:
+        db_ok = False
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "database": ("postgres" if USE_POSTGRES else "sqlite") + ("" if db_ok else " (unreachable)"),
+        "mqtt_connected": mqtt_client.is_connected(),
+        "uptime_seconds": int(time.time() - STARTED_AT),
+        "server_time": now_local().isoformat(timespec="seconds"),
+    }
 
 @app.get("/api/export/csv", response_class=PlainTextResponse)
 def export_attendance_csv():

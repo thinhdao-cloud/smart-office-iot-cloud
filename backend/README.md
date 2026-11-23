@@ -17,8 +17,15 @@ API và cách deploy Render: xem `docs/1PLAN.md` mục 4–5. Chạy bằng Dock
 | `DATABASE_URL` | trống = SQLite | Lưu dữ liệu vào Postgres |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | trống = tắt | Thông báo alarm |
 | `MQTT_BROKER`, `MQTT_PORT` | `broker.hivemq.com`, `1883` | Đổi broker (vd. broker local khi test) |
+| `TZ_OFFSET_HOURS` | `7` | Múi giờ lưu và hiển thị (Render chạy giờ UTC) |
 
 Khi khởi động, server in trạng thái từng tính năng (DATABASE / API KEY / TELEGRAM).
+
+## Kiểm tra sức khoẻ server
+`GET /api/health` → `status` (`ok`/`degraded`), loại database và có kết nối được không, MQTT đã kết nối chưa, uptime, giờ server. Dùng làm **Health Check Path** trên Render, hoặc cho dịch vụ ping định kỳ (vd. UptimeRobot) để server free đỡ bị ngủ.
+
+## Thời gian
+Dữ liệu lưu ngày + giờ (`YYYY-MM-DD HH:MM:SS`, giờ Việt Nam). API giữ trường `time` (chỉ giờ) cho các client hiện có và thêm trường `timestamp` (đầy đủ). File CSV xuất đầy đủ ngày giờ. Dữ liệu cũ chỉ có giờ vẫn hiển thị bình thường.
 
 ## API key cho lệnh điều khiển
 Khi đặt `API_KEY`, các lệnh điều khiển (`POST /api/rpc`, `POST /api/alarms/clear`) phải gửi header `X-API-Key`. Đọc dữ liệu (`/api/telemetry/latest`, `/api/export/csv`) vẫn mở.
