@@ -3,6 +3,8 @@ import json
 import sqlite3
 import time
 import socket
+import threading
+import urllib.request
 from datetime import datetime
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,6 +21,11 @@ MQTT_PORT = 1883
 TOPIC_TELEMETRY = "finn_smart_office/v1/devices/me/telemetry"
 TOPIC_RPC_PUB = "finn_smart_office/v1/devices/me/rpc/request/1"
 DB_FILE = "smart_office.db"
+
+# Notification channel (ThingsBoard "Notification Center" equivalent).
+# Disabled when either variable is missing.
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 app = FastAPI(title="Custom Mini-ThingsBoard IoT Platform")
 
@@ -101,6 +108,22 @@ def init_db():
 
 init_db()
 
+def _post_telegram(text: str):
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    body = json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": text}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=10).close()
+    except Exception as e:
+        # Never let a notification failure break the rule engine
+        print(f"⚠️  [TELEGRAM] Send failed: {e}")
+
+def send_notification(text: str):
+    """Fire-and-forget so the MQTT callback is never blocked by network I/O."""
+    if not (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
+        return
+    threading.Thread(target=_post_telegram, args=(text,), daemon=True).start()
+
 def trigger_alarm(severity: str, source_node: str, message: str):
     now_str = datetime.now().strftime("%H:%M:%S")
     conn = sqlite3.connect(DB_FILE)
@@ -110,6 +133,7 @@ def trigger_alarm(severity: str, source_node: str, message: str):
     conn.commit()
     conn.close()
     print(f"🚨 [ALARM TRIGGERED] [{severity}] {source_node}: {message}")
+    send_notification(f"🚨 Smart Office – {severity}\n📍 {source_node}\n{message}\n🕒 {now_str}")
 
 # =====================================================================
 # 2.5 CUSTOM THINGSBOARD RULE ENGINE
@@ -704,5 +728,6 @@ if __name__ == "__main__":
     print("\n" + "="*60)
     print(f"🖥️  WEB DASHBOARD:  http://localhost:{port}")
     print(f"📱 MOBILE APP URL: http://{ip}:{port}/mobile")
+    print(f"🔔 TELEGRAM ALERTS: {'ON' if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID else 'OFF (set TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID)'}")
     print("="*60 + "\n")
     uvicorn.run(app, host="0.0.0.0", port=port)
