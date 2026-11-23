@@ -1,3 +1,4 @@
+import os
 import tkinter as tk
 from tkinter import messagebox
 import urllib.request
@@ -7,6 +8,9 @@ import webbrowser
 import winsound
 
 API_BASE = "https://smart-office-iot-cloud.onrender.com"
+# Needed when the server sets API_KEY. Set it in the environment, not in code:
+#   set SMART_OFFICE_API_KEY=your-key   (cmd)  then  python desktop/desktop_app.py
+API_KEY = os.environ.get("SMART_OFFICE_API_KEY", "")
 
 class SmartOfficeDesktopApp:
  def __init__(self, root):
@@ -104,7 +108,7 @@ class SmartOfficeDesktopApp:
      def _worker():
          try:
              data = json.dumps({"method": method, "params": params}).encode("utf-8")
-             req = urllib.request.Request(f"{API_BASE}/api/rpc", data=data, headers={"Content-Type": "application/json"}, method="POST")
+             req = urllib.request.Request(f"{API_BASE}/api/rpc", data=data, headers={"Content-Type": "application/json", "X-API-Key": API_KEY}, method="POST")
              urllib.request.urlopen(req, timeout=2)
          except Exception as e:
              print("RPC Error:", e)
@@ -113,7 +117,7 @@ class SmartOfficeDesktopApp:
  def clear_alarms(self):
      def _worker():
          try:
-             req = urllib.request.Request(f"{API_BASE}/api/alarms/clear", method="POST")
+             req = urllib.request.Request(f"{API_BASE}/api/alarms/clear", headers={"X-API-Key": API_KEY}, method="POST")
              urllib.request.urlopen(req, timeout=2)
          except Exception:
              pass

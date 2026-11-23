@@ -1,17 +1,28 @@
 # SmartOffice
 
-Văn phòng thông minh: ESP32-C3 + RFID (MFRC522) + PIR + Servo + Buzzer → MQTT → ThingsBoard Cloud → Web.
+Văn phòng thông minh 2 khu vực trên ESP32-S3, chạy qua **"Mini-ThingsBoard"** tự xây (FastAPI + SQLite + MQTT + Rule Engine) – mô phỏng lại kiến trúc ThingsBoard.
 
 ```
-firmware/room1-door/    Phòng 1: RFID + PIR + servo + buzzer (ESP32-S3)
-firmware/room2-office/  Phòng 2: DHT22 + LDR + 2 LED (ESP32-S3)
-infra/      Docker Compose cho ThingsBoard
-backend/    (Phase 2) API trung gian, tuỳ chọn
-web/        (Phase 2) Web app
-docs/       Kế hoạch & tài liệu (xem docs/PLAN.md)
+ESP32-S3 (Wokwi) ──MQTT──► broker.hivemq.com ◄──► backend/server.py (Render) ──REST──► Web · Mobile · Desktop
 ```
 
-## Chạy nhanh
-1. `cd infra && docker compose up -d` → mở http://localhost:8080, tạo device, lấy token.
-2. Với mỗi phòng: `cp include/secrets.example.h include/secrets.h` rồi điền Wi-Fi/host/token.
-3. Mở thư mục phòng bằng PlatformIO → Build & Upload (hoặc dán `src/main.cpp` vào Wokwi).
+```
+firmware/room1-door/Wokwi/    Zone 1: RFID + OLED + PIR + servo + buzzer
+firmware/room2-office/Wokwi/  Zone 2: DHT22 + LDR + đèn + quạt
+backend/                      Server Mini-ThingsBoard + giả lập thiết bị
+web/                          Dashboard admin + PWA mobile
+mobile_app/                   App Flutter (Android .apk)
+desktop/                      App Windows (Tkinter)
+infra/                        Docker Compose
+docs/                         1PLAN.md (tài liệu chính), EPICS.md (tiến độ)
+```
+
+Server đang chạy: https://smart-office-iot-cloud.onrender.com/
+
+## Chạy nhanh (local)
+```bash
+pip install -r backend/requirements.txt
+python backend/server.py        # http://localhost:8000
+python backend/mock_nodes.py    # giả lập 2 khu vực, gõ tap / hack / fire / cool / dark / bright / pir
+```
+Chạy với Wokwi: mở link trong `docs/1PLAN.md` mục 3. Hướng dẫn deploy, mobile, desktop: `docs/1PLAN.md` mục 5.

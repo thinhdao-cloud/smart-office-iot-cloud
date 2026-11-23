@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # 1. Custom Reverse-Engineered Mini-ThingsBoard Server (FastAPI + MQTT + SQLite)
   mini-thingsboard:
@@ -7,6 +5,12 @@ services:
     container_name: smart_office_core
     ports:
       - "8000:8000"
+    environment:
+      # Read from infra/.env (gitignored); alerts stay off when empty
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      API_KEY: ${API_KEY:-}
+      DATABASE_URL: ${DATABASE_URL:-}
     restart: unless-stopped
 
   # 2. Official ThingsBoard CE (Used for Phase 1 Reverse Engineering Reference)

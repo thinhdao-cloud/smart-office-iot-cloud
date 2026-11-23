@@ -32,6 +32,8 @@ class MobileDashboardScreen extends StatefulWidget {
 class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
   // Put your Render URL or Local Wi-Fi IP here (or change it anytime via the top-right Gear icon)
   String serverUrl = "https://smart-office-iot-cloud.onrender.com";
+  // Needed when the server sets API_KEY; entered via the Gear icon, never hardcoded.
+  String apiKey = "";
 
   double temp = 0.0, hum = 0.0;
   int ldr = 0;
@@ -84,20 +86,30 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
 
   Future<void> sendRpc(String method, bool params) async {
     try {
-      await http.post(
+      final res = await http.post(
         Uri.parse('$serverUrl/api/rpc'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', 'X-API-Key': apiKey},
         body: jsonEncode({'method': method, 'params': params}),
       );
+      _warnIfUnauthorized(res.statusCode);
       fetchTelemetry();
     } catch (_) {}
   }
 
   Future<void> clearAlarms() async {
     try {
-      await http.post(Uri.parse('$serverUrl/api/alarms/clear'));
+      final res = await http.post(Uri.parse('$serverUrl/api/alarms/clear'), headers: {'X-API-Key': apiKey});
+      _warnIfUnauthorized(res.statusCode);
       fetchTelemetry();
     } catch (_) {}
+  }
+
+  void _warnIfUnauthorized(int statusCode) {
+    if (statusCode == 401 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("API key sai hoặc chưa nhập – bấm ⚙️ để nhập")),
+      );
+    }
   }
 
   @override
@@ -295,15 +307,29 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
 
   void _showUrlDialog() {
     final ctrl = TextEditingController(text: serverUrl);
+    final keyCtrl = TextEditingController(text: apiKey);
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text("Set Cloud / Local Server URL"),
-        content: TextField(controller: ctrl, decoration: const InputDecoration(hintText: "https://your-app.onrender.com")),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: ctrl, decoration: const InputDecoration(hintText: "https://your-app.onrender.com")),
+            TextField(
+              controller: keyCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(hintText: "API key (nếu server yêu cầu)"),
+            ),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () {
-              setState(() => serverUrl = ctrl.text.trim());
+              setState(() {
+                serverUrl = ctrl.text.trim();
+                apiKey = keyCtrl.text.trim();
+              });
               Navigator.pop(context);
             },
             child: const Text("Save"),

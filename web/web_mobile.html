@@ -79,11 +79,27 @@
 
     <script>
         let fanState = false, lightState = false, secState = false;
+        // Control endpoints need the X-API-Key header when the server sets API_KEY.
+        function getApiKey() { try { return localStorage.getItem('so_api_key') || ''; } catch (e) { return ''; } }
+        async function postApi(url, body) {
+            const opts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': getApiKey() } };
+            if (body !== undefined) opts.body = JSON.stringify(body);
+            let res = await fetch(url, opts);
+            if (res.status === 401) {
+                const key = prompt('Nhập API key để điều khiển thiết bị:');
+                if (key) {
+                    try { localStorage.setItem('so_api_key', key); } catch (e) {}
+                    opts.headers['X-API-Key'] = key;
+                    res = await fetch(url, opts);
+                }
+            }
+            return res;
+        }
         async function rpc(method, params) {
-            await fetch('/api/rpc', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({method, params}) });
+            await postApi('/api/rpc', {method, params});
             sync();
         }
-        async function clearAlarms() { await fetch('/api/alarms/clear', { method: 'POST' }); sync(); }
+        async function clearAlarms() { await postApi('/api/alarms/clear'); sync(); }
         function toggleFan() { rpc('setFan', !fanState); }
         function toggleLight() { rpc('setLight', !lightState); }
         function toggleSec() { rpc('setSecurityArmed', !secState); }

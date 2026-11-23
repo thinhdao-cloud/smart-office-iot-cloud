@@ -19,6 +19,7 @@ dist/
 .next/
 __pycache__/
 .venv/
+*.db
 
 # Infra data
 infra/data/
