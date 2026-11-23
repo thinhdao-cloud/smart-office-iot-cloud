@@ -116,7 +116,7 @@ Per the instructor's requirement, we did **not** rely solely on a black-box SaaS
 3. Click **Create Web Service** (Free Tier). Copy the live URL (e.g., `https://smart-office-iot-cloud.onrender.com`).
 
 ### B. Running the Windows Desktop App (`desktop/desktop_app.py`)
-1. Open `desktop/desktop_app.py` and set **Line 9** to our Render URL (or `http://localhost:8000` if testing locally):
+1. Open `desktop/desktop_app.py` and set the **`API_BASE`** line to our Render URL (or `http://localhost:8000` if testing locally):
    ```python
    API_BASE = "https://smart-office-iot-cloud.onrender.com"
    ```

@@ -39,21 +39,26 @@ Trạng thái: ✅ đã có trong repo · 🟡 chạy được nhưng còn việ
 - **Còn:** như E1 – `src/main.cpp` (PlatformIO) chưa khớp `sketch.ino`.
 
 ## E3 – Server Mini-ThingsBoard 🟡
-`backend/server.py` – MQTT transport, SQLite (telemetry, điểm danh RFID, alarm), Rule Engine (quá nhiệt > 35 °C, quẹt sai thẻ, chuyển động khi bật an ninh), REST API, xuất CSV, **thông báo Telegram khi có alarm** (≈ Notification Center của ThingsBoard). Có `Dockerfile`, chạy được bằng `docker compose`. Đã deploy: https://smart-office-iot-cloud.onrender.com/
-- **Còn:**
-  - Render free tự ngủ khi không có truy cập; **file SQLite mất khi restart/deploy lại** → cân nhắc Postgres free (Render/Neon/Supabase) hoặc chấp nhận và ghi vào hạn chế.
-  - Bảo mật: broker công khai, không xác thực; REST API không có đăng nhập → ai biết topic/URL đều gửi được lệnh. Tối thiểu: ghi vào báo cáo; tốt hơn: HiveMQ Cloud free (user/pass + TLS) và API key cho `/api/rpc`.
-  - Đặt `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` trên Render để bật thông báo (hướng dẫn: `backend/README.md`).
+`backend/server.py` – MQTT transport, lưu trữ **SQLite hoặc Postgres** (`DATABASE_URL`, ≈ DAO layer của ThingsBoard), Rule Engine (quá nhiệt > 35 °C, quẹt sai thẻ, chuyển động khi bật an ninh), REST API, xuất CSV, **API key** cho lệnh điều khiển, **thông báo Telegram khi có alarm** (≈ Notification Center). Có `Dockerfile`, chạy được bằng `docker compose`. Đã deploy: https://smart-office-iot-cloud.onrender.com/
+- **Còn (cấu hình trên Render, hướng dẫn trong `backend/README.md`):**
+  - Tạo Postgres free (Neon/Supabase) và đặt `DATABASE_URL` → hết mất dữ liệu khi restart.
+  - Đặt `API_KEY`, gửi key cho team; build lại `.apk` để app có ô nhập key.
+  - Đặt `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` để bật thông báo.
+- **Còn (kỹ thuật):**
+  - Broker công khai không xác thực → vẫn publish thẳng lệnh vào topic được, API key không chặn được đường này. Muốn chặn: HiveMQ Cloud free (user/pass + TLS), sửa cả firmware, server, `mock_nodes.py`. Tối thiểu: ghi vào phần hạn chế của báo cáo.
+  - Render free tự ngủ khi không có truy cập (lần truy cập đầu chậm).
+  - Cột `timestamp` chỉ lưu giờ (`HH:MM:SS`), không có ngày → báo cáo điểm danh nhiều ngày sẽ lẫn nhau.
 
 ## E4 – Web dashboard + PWA ✅
 Server phục vụ sẵn `/` (dashboard admin, Chart.js, RPC, xuất CSV) và `/mobile` (PWA cho iPhone). `web/index.html`, `web/web_mobile.html` là bản tách ra.
 - **Còn:** giao diện đang có 2 bản (trong `server.py` và trong `web/`) → chọn một nguồn để tránh lệch nhau.
 
 ## E5 – Mobile app (Flutter) ✅
-`mobile_app/` – build `.apk` qua FlutLab, cấu hình URL server trong app (biểu tượng ⚙️).
+`mobile_app/` – build `.apk` qua FlutLab, cấu hình URL server và API key trong app (biểu tượng ⚙️).
+- **Còn:** `SmartOffice_Android.apk` trong repo là bản cũ, chưa có ô nhập API key → build lại.
 
 ## E6 – Desktop app (Tkinter) ✅
-`desktop/desktop_app.py` – gọi cùng REST API, `API_BASE` ở dòng 9.
+`desktop/desktop_app.py` – gọi cùng REST API; `API_BASE` đầu file, API key lấy từ biến môi trường `SMART_OFFICE_API_KEY`.
 
 ## E7 – Đối chiếu kiến trúc với ThingsBoard 🟡
 Bảng ánh xạ có trong `docs/1PLAN.md` mục 2.
