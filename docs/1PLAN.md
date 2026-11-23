@@ -1,4 +1,4 @@
-# 🏢 Smart Office IoT System — Project Plan & Team Handoff (`docs/PLAN.md`)
+# 🏢 Smart Office IoT System — Project Plan & Team Handoff (`docs/1PLAN.md`)
 **Course:** Embedded System Design (*Thiết kế Hệ thống Nhúng*) — Topic 10  
 **Topic:** *Phát triển hệ thống Smart Office dựa trên ThingsBoard (Reverse-Engineered Architecture)*  
 **Deliverables Covered:** Cloud IoT Platform + Embedded (`ESP32-S3`) + Web App + Native Mobile App (`.apk` & iOS PWA) + Windows Desktop App + AI-Augmented SDLC Report.
@@ -11,14 +11,12 @@ Every folder in our GitHub repository maps directly to a course rubric requireme
 ```text
 smart-office-repo/
 ├── firmware/
-│   ├── room1-door/          # Zone 1 Wokwi (ESP32-S3 + MFRC522 RFID + SSD1306 OLED + PIR + Servo + Buzzer)
-│   │   ├── sketch.ino
-│   │   ├── diagram.json
-│   │   └── libraries.txt
-│   └── room2-office/        # Zone 2 Wokwi (ESP32-S3 + DHT22 + LDR + AC Fan Relay LED + Light Relay LED)
-│       ├── sketch.ino
-│       ├── diagram.json
-│       └── libraries.txt
+│   ├── room1-door/          # Zone 1 (ESP32-S3 + MFRC522 RFID + SSD1306 OLED + PIR + Servo + Buzzer)
+│   │   ├── Wokwi/           # Source of truth: sketch.ino, diagram.json, libraries.txt
+│   │   └── src/, include/   # Old PlatformIO port (not yet synced with sketch.ino)
+│   └── room2-office/        # Zone 2 (ESP32-S3 + DHT22 + LDR + AC Fan Relay LED + Light Relay LED)
+│       ├── Wokwi/           # Source of truth: sketch.ino, diagram.json, libraries.txt
+│       └── src/, include/   # Old PlatformIO port (not yet synced with sketch.ino)
 ├── backend/
 │   ├── server.py            # Custom Reverse-Engineered "Mini-ThingsBoard" (FastAPI + SQLite + MQTT + Rule Engine)
 │   ├── mock_nodes.py        # Automated MQTT Hardware Simulator (for testing without Wokwi open)
@@ -29,12 +27,15 @@ smart-office-repo/
 │       └── main.dart
 ├── web/
 │   ├── index.html           # Extracted Admin Web Dashboard UI (Chart.js + RPC + CSV Export)
-│   ├── mobile.html          # Extracted Mobile PWA UI (for iPhone Safari "Add to Home Screen")
+│   └── web_mobile.html      # Extracted Mobile PWA UI (for iPhone Safari "Add to Home Screen")
+├── desktop/
 │   └── desktop_app.py       # Native Windows Tkinter Desktop Control Center
 ├── infra/
 │   └── docker-compose.yml   # Containerized deployment & ThingsBoard CE reference setup
 └── docs/
-    └── 1PLAN.md              # This Master Handoff & Architecture Guide
+    ├── 1PLAN.md             # This Master Handoff & Architecture Guide
+    ├── EPICS.md             # Work breakdown & status per epic
+    └── archive/             # Superseded plans (ThingsBoard Cloud direction)
 ```
 
 ---
@@ -114,14 +115,14 @@ Per the instructor's requirement, we did **not** rely solely on a black-box SaaS
    * **Start Command:** `python server.py`
 3. Click **Create Web Service** (Free Tier). Copy the live URL (e.g., `https://smart-office-iot-cloud.onrender.com`).
 
-### B. Running the Windows Desktop App (`web/desktop_app.py`)
-1. Open `web/desktop_app.py` and set **Line 9** to our Render URL (or `http://localhost:8000` if testing locally):
+### B. Running the Windows Desktop App (`desktop/desktop_app.py`)
+1. Open `desktop/desktop_app.py` and set **Line 9** to our Render URL (or `http://localhost:8000` if testing locally):
    ```python
    API_BASE = "https://smart-office-iot-cloud.onrender.com"
    ```
 2. Run in terminal:
    ```bash
-   python web/desktop_app.py
+   python desktop/desktop_app.py
    ```
 
 ### C. Installing the Mobile App on Android & iPhone 
