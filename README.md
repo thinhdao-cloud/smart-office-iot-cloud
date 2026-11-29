@@ -1,5 +1,7 @@
 # SmartOffice
 
+Thành viên mới nên đọc [Đặc tả SmartOffice](docs/SPEC.md) để hiểu mục tiêu, trách nhiệm từng module và các tình huống nghiệm thu.
+
 Văn phòng thông minh 2 khu vực trên ESP32-S3, chạy qua **"Mini-ThingsBoard"** tự xây (FastAPI + SQLite + MQTT + Rule Engine) – mô phỏng lại kiến trúc ThingsBoard.
 
 ```
