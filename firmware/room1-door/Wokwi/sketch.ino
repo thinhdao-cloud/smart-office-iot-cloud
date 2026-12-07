@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <SPI.h>
 #include <Wire.h>
 #include <MFRC522.h>
@@ -25,14 +26,25 @@
 #define SCREEN_WIDTH  128
 #define SCREEN_HEIGHT 64
 
+// MQTT Security (E10): Set MQTT_USE_TLS to 1 for HiveMQ Cloud (port 8883)
+#define MQTT_USE_TLS      0
+#define MQTT_TOPIC_PREFIX "finn_smart_office"
+
 const char* ssid = "Wokwi-GUEST";
 const char* password = "";
 const char* mqtt_server = "broker.hivemq.com";
-const char* topic_telemetry = "finn_smart_office/v1/devices/me/telemetry";
+const int   mqtt_port   = MQTT_USE_TLS ? 8883 : 1883;
+const char* mqtt_user   = "";
+const char* mqtt_pass   = "";
+const char* topic_telemetry = MQTT_TOPIC_PREFIX "/v1/devices/me/telemetry";
 
 MFRC522 mfrc522(PIN_SS, PIN_RST);
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+#if MQTT_USE_TLS
+WiFiClientSecure espClient;
+#else
 WiFiClient espClient;
+#endif
 PubSubClient client(espClient);
 
 unsigned long unlockTimestamp = 0;
@@ -190,7 +202,11 @@ void setup() {
   mfrc522.PCD_Init();
 
   WiFi.begin(ssid, password);
-  client.setServer(mqtt_server, 1883);
+#if MQTT_USE_TLS
+  // For Wokwi/demo TLS; for production hardware, pin the broker root CA with espClient.setCACert(...)
+  espClient.setInsecure();
+#endif
+  client.setServer(mqtt_server, mqtt_port);
   Serial.println(">>> ZONE 1 READY (Type 'tap', 'tap2', or 'hack' in Serial Monitor) <<<");
 }
 
@@ -199,7 +215,10 @@ void loop() {
     if (!client.connected() && (millis() - lastMqttRetry > 3000)) {
       lastMqttRetry = millis();
       String id = "ESP32S3_Z1_" + String(random(0xffff), HEX);
-      if (client.connect(id.c_str())) {
+      bool connected = (mqtt_user[0] != '\0')
+          ? client.connect(id.c_str(), mqtt_user, mqtt_pass)
+          : client.connect(id.c_str());
+      if (connected) {
         Serial.println("[MQTT] Zone 1 Connected!");
         publishPirState(digitalRead(PIN_PIR));
       }

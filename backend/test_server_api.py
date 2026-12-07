@@ -1,0 +1,95 @@
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+try:
+    import fastapi  # noqa: F401
+    import httpx  # noqa: F401
+    import paho.mqtt.client  # noqa: F401
+    from fastapi.testclient import TestClient
+
+    HAS_BACKEND_DEPS = True
+except ImportError:
+    HAS_BACKEND_DEPS = False
+
+
+@unittest.skipUnless(HAS_BACKEND_DEPS, "fastapi, httpx, and paho-mqtt are required (installed in CI)")
+class TestBackendServerApi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp_dir = tempfile.TemporaryDirectory()
+        os.environ["API_KEY"] = "ci-test-secret"
+        os.environ["MQTT_USE_TLS"] = "true"
+        os.environ["MQTT_USERNAME"] = "ci_user"
+        os.environ["MQTT_PASSWORD"] = "ci_pass"
+
+        with patch("paho.mqtt.client.Client.connect_async"), patch("paho.mqtt.client.Client.loop_start"):
+            import importlib
+            import server
+
+            importlib.reload(server)
+            server.DB_FILE = os.path.join(cls.tmp_dir.name, "test_smart_office.db")
+            server.init_db()
+            cls.server = server
+            cls.client = TestClient(server.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp_dir.cleanup()
+
+    def test_health_endpoint_reports_security_flags(self):
+        res = self.client.get("/api/health")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertTrue(body["mqtt_tls"])
+        self.assertTrue(body["mqtt_auth"])
+
+    def test_telemetry_latest_schema(self):
+        res = self.client.get("/api/telemetry/latest")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertIn("live", body)
+        self.assertIn("zone1", body["live"])
+        self.assertIn("zone2", body["live"])
+        self.assertIn("alarms", body)
+        self.assertIn("access_logs", body)
+
+    def test_rpc_requires_valid_api_key(self):
+        res_unauth = self.client.post("/api/rpc", json={"method": "setFan", "params": True})
+        self.assertEqual(res_unauth.status_code, 401)
+
+        with patch.object(self.server.mqtt_client, "publish") as mock_pub:
+            res_ok = self.client.post(
+                "/api/rpc",
+                headers={"X-API-Key": "ci-test-secret"},
+                json={"method": "setFan", "params": True},
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            mock_pub.assert_called_once()
+
+    def test_rule_engine_overheat_alarm_and_clear(self):
+        with patch.object(self.server.mqtt_client, "publish"):
+            self.server.evaluate_rule_engine("zone2_workspace", {"temperature": 39.0})
+
+        latest = self.client.get("/api/telemetry/latest").json()
+        self.assertTrue(len(latest["alarms"]) >= 1)
+
+        res_unauth = self.client.post("/api/alarms/clear")
+        self.assertEqual(res_unauth.status_code, 401)
+
+        res_clear = self.client.post("/api/alarms/clear", headers={"X-API-Key": "ci-test-secret"})
+        self.assertEqual(res_clear.status_code, 200)
+
+        latest_after = self.client.get("/api/telemetry/latest").json()
+        self.assertEqual(len(latest_after["alarms"]), 0)
+
+    def test_export_csv(self):
+        res = self.client.get("/api/export/csv")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("ID,Timestamp,Badge_UID", res.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
@@ -7,13 +8,24 @@
 #define PIN_FAN      7
 #define PIN_LIGHT    6
 
+// MQTT Security (E10): Set MQTT_USE_TLS to 1 for HiveMQ Cloud (port 8883)
+#define MQTT_USE_TLS      0
+#define MQTT_TOPIC_PREFIX "finn_smart_office"
+
 const char* ssid = "Wokwi-GUEST";
 const char* password = "";
 const char* mqtt_server = "broker.hivemq.com";
-const char* topic_telemetry = "finn_smart_office/v1/devices/me/telemetry";
-const char* topic_rpc = "finn_smart_office/v1/devices/me/rpc/request/+";
+const int   mqtt_port   = MQTT_USE_TLS ? 8883 : 1883;
+const char* mqtt_user   = "";
+const char* mqtt_pass   = "";
+const char* topic_telemetry = MQTT_TOPIC_PREFIX "/v1/devices/me/telemetry";
+const char* topic_rpc = MQTT_TOPIC_PREFIX "/v1/devices/me/rpc/request/+";
 
+#if MQTT_USE_TLS
+WiFiClientSecure espClient;
+#else
 WiFiClient espClient;
+#endif
 PubSubClient client(espClient);
 
 unsigned long lastDhtRead = 0;
@@ -141,7 +153,11 @@ void setup() {
   pinMode(PIN_DHT, INPUT_PULLUP);
 
   WiFi.begin(ssid, password);
-  client.setServer(mqtt_server, 1883);
+#if MQTT_USE_TLS
+  // For Wokwi/demo TLS; for production hardware, pin the broker root CA with espClient.setCACert(...)
+  espClient.setInsecure();
+#endif
+  client.setServer(mqtt_server, mqtt_port);
   client.setCallback(mqttCallback);
   Serial.println(">>> ZONE 2 READY (Independent Auto-Fan & Auto-Light) <<<");
 }
@@ -151,7 +167,10 @@ void loop() {
     if (!client.connected() && (millis() - lastMqttRetry > 3000)) {
       lastMqttRetry = millis();
       String id = "ESP32S3_Z2_" + String(random(0xffff), HEX);
-      if (client.connect(id.c_str())) {
+      bool connected = (mqtt_user[0] != '\0')
+          ? client.connect(id.c_str(), mqtt_user, mqtt_pass)
+          : client.connect(id.c_str());
+      if (connected) {
         client.subscribe(topic_rpc);
         publishTelemetry();
       }

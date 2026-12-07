@@ -1,4 +1,6 @@
 import json
+import os
+import ssl
 import time
 import random
 import threading
@@ -8,10 +10,14 @@ import paho.mqtt.client as mqtt
 # MOCK HARDWARE SIMULATOR (SDLC Phase 4: Automated Verification)
 # Replaces Wokwi Zone 1 & Zone 2 when testing Backend, Web, Desktop & Mobile
 # =====================================================================
-MQTT_BROKER = "broker.hivemq.com"
-MQTT_PORT = 1883
-TOPIC_TELEMETRY = "finn_smart_office/v1/devices/me/telemetry"
-TOPIC_RPC_SUB = "finn_smart_office/v1/devices/me/rpc/request/+"
+MQTT_BROKER = os.environ.get("MQTT_BROKER", "broker.hivemq.com")
+MQTT_USE_TLS = os.environ.get("MQTT_USE_TLS", "").strip().lower() in ("1", "true", "yes")
+MQTT_PORT = int(os.environ.get("MQTT_PORT", 8883 if MQTT_USE_TLS else 1883))
+MQTT_USERNAME = os.environ.get("MQTT_USERNAME", "")
+MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "")
+MQTT_TOPIC_PREFIX = os.environ.get("MQTT_TOPIC_PREFIX", "finn_smart_office").strip("/") or "finn_smart_office"
+TOPIC_TELEMETRY = f"{MQTT_TOPIC_PREFIX}/v1/devices/me/telemetry"
+TOPIC_RPC_SUB = f"{MQTT_TOPIC_PREFIX}/v1/devices/me/rpc/request/+"
 
 # Simulated Edge State (Mirrors ESP32-S3 Firmware)
 sim_state = {
@@ -108,6 +114,10 @@ def background_telemetry_loop(client):
 
 if __name__ == "__main__":
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    if MQTT_USERNAME:
+        client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
+    if MQTT_USE_TLS:
+        client.tls_set(cert_reqs=ssl.CERT_REQUIRED, tls_version=ssl.PROTOCOL_TLS_CLIENT)
     client.on_connect = on_connect
     client.on_message = on_message
     client.connect(MQTT_BROKER, MQTT_PORT, 60)

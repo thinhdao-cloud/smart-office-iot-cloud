@@ -1,4 +1,5 @@
 import os
+import ssl
 import hmac
 import json
 import sqlite3
@@ -19,9 +20,13 @@ import uvicorn
 # 1. CONFIGURATION & TOPICS (Mini-ThingsBoard Core)
 # =====================================================================
 MQTT_BROKER = os.environ.get("MQTT_BROKER", "broker.hivemq.com")
-MQTT_PORT = int(os.environ.get("MQTT_PORT", 1883))
-TOPIC_TELEMETRY = "finn_smart_office/v1/devices/me/telemetry"
-TOPIC_RPC_PUB = "finn_smart_office/v1/devices/me/rpc/request/1"
+MQTT_USE_TLS = os.environ.get("MQTT_USE_TLS", "").strip().lower() in ("1", "true", "yes")
+MQTT_PORT = int(os.environ.get("MQTT_PORT", 8883 if MQTT_USE_TLS else 1883))
+MQTT_USERNAME = os.environ.get("MQTT_USERNAME", "")
+MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "")
+MQTT_TOPIC_PREFIX = os.environ.get("MQTT_TOPIC_PREFIX", "finn_smart_office").strip("/") or "finn_smart_office"
+TOPIC_TELEMETRY = f"{MQTT_TOPIC_PREFIX}/v1/devices/me/telemetry"
+TOPIC_RPC_PUB = f"{MQTT_TOPIC_PREFIX}/v1/devices/me/rpc/request/1"
 DB_FILE = "smart_office.db"
 
 # Persistent storage (ThingsBoard DAO equivalent). Set DATABASE_URL to a
@@ -292,7 +297,15 @@ def on_message(client, userdata, msg):
     except Exception as e:
         print(f"[MQTT Error] {e}")
 
+def configure_mqtt_security(client, use_tls: bool = MQTT_USE_TLS, username: str = MQTT_USERNAME, password: str = MQTT_PASSWORD):
+    """Apply optional TLS and username/password credentials (e.g. HiveMQ Cloud)."""
+    if username:
+        client.username_pw_set(username, password)
+    if use_tls:
+        client.tls_set(cert_reqs=ssl.CERT_REQUIRED, tls_version=ssl.PROTOCOL_TLS_CLIENT)
+
 mqtt_client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+configure_mqtt_security(mqtt_client)
 mqtt_client.on_connect = on_connect
 mqtt_client.on_message = on_message
 mqtt_client.connect_async(MQTT_BROKER, MQTT_PORT, 60)
@@ -370,6 +383,8 @@ def health_check():
         "status": "ok" if db_ok else "degraded",
         "database": ("postgres" if USE_POSTGRES else "sqlite") + ("" if db_ok else " (unreachable)"),
         "mqtt_connected": mqtt_client.is_connected(),
+        "mqtt_tls": MQTT_USE_TLS,
+        "mqtt_auth": bool(MQTT_USERNAME),
         "uptime_seconds": int(time.time() - STARTED_AT),
         "server_time": now_local().isoformat(timespec="seconds"),
     }

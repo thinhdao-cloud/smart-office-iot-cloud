@@ -1,0 +1,50 @@
+name: Build SmartOffice Android APK
+
+on:
+  push:
+    paths:
+      - 'mobile_app/**'
+      - '.github/workflows/build-mobile-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Bootstrap Android project files if missing
+        working-directory: mobile_app
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android --project-name=smart_office_mobile .
+          fi
+
+      - name: Install dependencies & analyze
+        working-directory: mobile_app
+        run: |
+          flutter pub get
+          flutter analyze
+
+      - name: Build release APK
+        working-directory: mobile_app
+        run: flutter build apk --release
+
+      - name: Upload SmartOffice_Android.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartOffice_Android.apk
+          path: mobile_app/build/app/outputs/flutter-apk/app-release.apk

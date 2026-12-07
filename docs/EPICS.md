@@ -25,7 +25,7 @@ Trạng thái: ✅ xong · 🟡 code xong nhưng còn việc · ⬜ chưa làm
 | E7 Đối chiếu kiến trúc với ThingsBoard | 🟡 |
 | E8 Tài liệu, báo cáo, demo | 🟡 |
 | E9 Phần cứng thật (tuỳ chọn) | ⬜ |
-| E10 Bảo mật broker MQTT | ⬜ |
+| E10 Bảo mật broker MQTT | 🟡 code xong (hỗ trợ TLS + Auth + Prefix), chờ cấu hình HiveMQ Cloud |
 | E11 Dọn dẹp kỹ thuật | ⬜ |
 
 ## Việc tiếp theo (theo thứ tự)
@@ -64,11 +64,11 @@ Server phục vụ sẵn `/` (dashboard admin, Chart.js, RPC, xuất CSV) và `/
 - Giao diện có 2 bản (trong `server.py` và trong `web/`) → xem E11.
 
 ## E5 – Mobile app (Flutter) 🟡
-`mobile_app/` – build `.apk` qua FlutLab, cấu hình URL server và API key trong app (biểu tượng ⚙️). Code Dart đã sửa nhưng **chưa build thử**.
-- **Còn:** `SmartOffice_Android.apk` trong repo là bản cũ, chưa có ô nhập API key → build lại và kiểm tra trên điện thoại.
+`mobile_app/` – đã nâng cấp `lib/main.dart` + `pubspec.yaml` (lưu `serverUrl` & `apiKey` bằng `shared_preferences`, kiểm tra `/api/health` trong ⚙️, hiển thị 5 lượt quẹt thẻ RFID gần nhất, xử lý lỗi 401/mạng). Đã thêm workflow `.github/workflows/build-mobile-apk.yml` để tự động build `.apk` trên GitHub Actions (hoặc build qua FlutLab – xem `mobile_app/README.md`).
+- **Còn:** chạy GitHub Actions / FlutLab để lấy file `.apk` mới và cài thử trên điện thoại.
 
 ## E6 – Desktop app (Tkinter) ✅
-`desktop/desktop_app.py` – gọi cùng REST API; `API_BASE` đầu file, API key lấy từ biến môi trường `SMART_OFFICE_API_KEY`. Mới kiểm tra cú pháp với phần API key, chưa chạy thử với server bật key.
+`desktop/desktop_app.py` – gọi cùng REST API; đã thêm hộp thoại **⚙️ Settings** (đổi Server URL, API Key, lưu vào `~/.smartoffice_desktop.json`, nút test `/api/health`) và hiển thị lỗi `401 Unauthorized` trực tiếp trên UI. Đã có unit test `desktop/test_desktop_app.py` (5/5 pass với mock server bật `API_KEY`).
 
 ## E7 – Đối chiếu kiến trúc với ThingsBoard 🟡
 Bảng ánh xạ có trong `docs/1PLAN.md` mục 2. Chưa có trong bảng (đề xuất team bổ sung): Telegram ↔ Notification Center, Postgres ↔ DAO layer, `/api/health` ↔ actuator health, API key ↔ xác thực REST.
@@ -81,11 +81,11 @@ Bảng ánh xạ có trong `docs/1PLAN.md` mục 2. Chưa có trong bảng (đ�
 ## E9 – Phần cứng thật (tuỳ chọn) ⬜
 - ESP32-S3 DevKitC-1 ×2 và linh kiện theo sơ đồ; nạp `sketch.ino` bằng Arduino IDE hoặc PlatformIO.
 
-## E10 – Bảo mật broker MQTT ⬜
-Broker công khai `broker.hivemq.com` không có xác thực: ai biết topic cũng publish được lệnh (mở cửa, bật quạt) hoặc dữ liệu giả; API key không chặn được đường này.
-- Phương án: HiveMQ Cloud free (user/pass + TLS) hoặc đổi tiền tố topic khó đoán (che giấu, không phải bảo mật thật).
-- Phải sửa đồng bộ: 2 file `sketch.ino`, `server.py`, `mock_nodes.py` (và test lại trên Wokwi).
-- Tối thiểu: ghi rõ trong phần hạn chế của báo cáo.
+## E10 – Bảo mật broker MQTT 🟡
+Đã triển khai hỗ trợ đồng bộ **TLS (8883) + Username/Password** (cho HiveMQ Cloud Free) và **Topic Prefix tùy biến** (`MQTT_TOPIC_PREFIX`) trên cả 4 thành phần (xem kế hoạch chi tiết tại `docs/E10_MQTT_SECURITY_PLAN.md`):
+- `backend/server.py` & `backend/mock_nodes.py`: đọc `MQTT_BROKER`, `MQTT_PORT`, `MQTT_USE_TLS`, `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_TOPIC_PREFIX`; `/api/health` báo `mqtt_tls` và `mqtt_auth`.
+- `firmware/room1-door/Wokwi/sketch.ino` & `firmware/room2-office/Wokwi/sketch.ino`: thêm `#define MQTT_USE_TLS` (`WiFiClientSecure`), `mqtt_port`, `mqtt_user`, `mqtt_pass`, `#define MQTT_TOPIC_PREFIX`.
+- **Còn:** tạo tài khoản HiveMQ Cloud Free, đặt biến môi trường trên Render, bật `#define MQTT_USE_TLS 1` trên Wokwi và test end-to-end.
 
 ## E11 – Dọn dẹp kỹ thuật ⬜
 - Chuyển `mobile_app/SmartOffice_Android.apk` (16 MB) sang GitHub Releases, xoá khỏi git (cần team đồng ý).
