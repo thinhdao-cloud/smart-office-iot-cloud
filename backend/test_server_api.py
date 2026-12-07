@@ -88,7 +88,7 @@ class TestBackendServerApi(unittest.TestCase):
     def test_export_csv(self):
         res = self.client.get("/api/export/csv")
         self.assertEqual(res.status_code, 200)
-        self.assertIn("ID,Timestamp,Badge_UID", res.text)
+        self.assertIn("Log_ID,Timestamp,RFID_UID,Employee_Name,Access_Status,Door_Lock_State", res.text)
 
 
 if __name__ == "__main__":
