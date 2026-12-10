@@ -168,7 +168,7 @@ python desktop/desktop_app.py
 
 ### 4. Mobile App (Android)
 
-* Install `mobile_app/SmartOffice_Android.apk` on Android, open it once, and tap **Allow** on the notification permission prompt so it subscribes to `smart_office_alarms`.
+* Install `mobile_app/smart_office_mobile.apk` on Android, open it once, and tap **Allow** on the notification permission prompt so it subscribes to `smart_office_alarms`.
 * Use the top-right **⚙️** icon to change the server URL anytime.
 
 ### 5. Run Automated Tests
