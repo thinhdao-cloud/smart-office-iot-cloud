@@ -13,6 +13,12 @@ try:
 except ImportError:
     winsound = None
 
+try:
+    from winotify import Notification, audio
+    HAS_WINOTIFY = True
+except ImportError:
+    HAS_WINOTIFY = False
+
 DEFAULT_API_BASE = "https://smart-office-iot-cloud.onrender.com"
 CONFIG_PATH = Path.home() / ".smartoffice_desktop.json"
 
@@ -76,6 +82,33 @@ class SmartOfficeApiClient:
         except Exception as e:
             return False, str(e)
 
+    def trigger_desktop_alert(self, alarm: dict):
+        """Play a 3-tone siren and show a native Windows 10/11 toast notification."""
+        def _alert():
+            if HAS_WINOTIFY:
+                try:
+                    toast = Notification(
+                        app_id="Smart Office IoT",
+                        title=f"[{alarm['severity']}] {alarm['source']}",
+                        msg=alarm["message"],
+                        duration="long",
+                    )
+                    toast.set_audio(audio.Reminder, loop=False)
+                    toast.add_actions(label="Open Web Dashboard", launch=self.client.api_base)
+                    toast.show()
+                except Exception as e:
+                    print("Toast error:", e)
+
+            if winsound is not None:
+                try:
+                    for _ in range(3):
+                        winsound.Beep(1100, 220)
+                        winsound.Beep(750, 220)
+                except Exception:
+                    winsound.MessageBeep(winsound.MB_ICONHAND)
+
+        threading.Thread(target=_alert, daemon=True).start()
+
     def send_rpc(self, method: str, params, timeout: float = 3.0) -> tuple[bool, int, str]:
         data = json.dumps({"method": method, "params": params}).encode("utf-8")
         req = urllib.request.Request(
@@ -114,7 +147,7 @@ class SmartOfficeDesktopApp:
         self.root.geometry("760x660")
         self.root.configure(bg="#0f172a")
         self.root.resizable(False, False)
-        self.last_alarm_count = 0
+        self.last_alarm_id = None
 
         cfg = load_config()
         self.client = SmartOfficeApiClient(cfg["api_base"], cfg["api_key"])
@@ -512,7 +545,7 @@ class SmartOfficeDesktopApp:
     def poll_server(self):
         def _fetch():
             try:
-                payload = self.client.get_latest_telemetry(timeout=1.5)
+                payload = self.client.get_latest_telemetry(timeout=5.0)
                 self.root.after(0, self.update_ui, payload)
             except Exception:
                 self.root.after(
@@ -523,7 +556,7 @@ class SmartOfficeDesktopApp:
                     ),
                 )
             finally:
-                self.root.after(600, self.poll_server)
+                self.root.after(1000, self.poll_server)
 
         threading.Thread(target=_fetch, daemon=True).start()
 
@@ -532,17 +565,18 @@ class SmartOfficeDesktopApp:
         z1 = data["live"]["zone1"]
         alarms = data.get("alarms", [])
 
-        # Show/Hide Red Alarm Banner
+        # Show/Hide Red Alarm Banner & trigger Sound + Windows Toast on NEW alarm ID
         if alarms:
             self.alarm_frame.pack(fill="x", padx=20, pady=(10, 0), before=self.cards_frame)
             top_a = alarms[0]
             self.lbl_alarm.config(text=f"🚨 [{top_a['severity']}] {top_a['source']}: {top_a['message']}")
-            if len(alarms) > self.last_alarm_count and winsound is not None:
-                winsound.MessageBeep(winsound.MB_ICONHAND)
-            self.last_alarm_count = len(alarms)
+            alarm_id = top_a.get("id")
+            if alarm_id != self.last_alarm_id:
+                self.last_alarm_id = alarm_id
+                self.trigger_desktop_alert(top_a)
         else:
             self.alarm_frame.pack_forget()
-            self.last_alarm_count = 0
+            self.last_alarm_id = None
 
         self.lbl_sync.config(
             text=f"Connected to {self.client.api_base} | Last Sync: {z2['updated_at']}",
