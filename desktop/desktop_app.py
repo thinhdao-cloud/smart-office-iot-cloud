@@ -1,3 +1,7 @@
+import io
+import math
+import struct
+import wave
 import json
 import os
 import threading
@@ -7,6 +11,23 @@ import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
+
+def _build_siren_wav() -> bytes:
+    sample_rate = 22050
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        frames = bytearray()
+        for freq in (1100, 750, 1100, 750):
+            for i in range(int(sample_rate * 0.18)):
+                sample = int(28000 * math.sin(2 * math.pi * freq * i / sample_rate))
+                frames += struct.pack("<h", sample)
+        wf.writeframes(frames)
+    return buf.getvalue()
+
+SIREN_WAV = _build_siren_wav()
 
 try:
     import winsound
@@ -83,7 +104,9 @@ class SmartOfficeApiClient:
             return False, str(e)
 
     def trigger_desktop_alert(self, alarm: dict):
-        """Play a 3-tone siren and show a native Windows 10/11 toast notification."""
+        """Play an unmistakable WAV siren and show a native Windows 10/11 toast."""
+        print(f"🔔 [DESKTOP ALERT FIRED] ID={alarm.get('id')} | {alarm.get('message')}")
+
         def _alert():
             if HAS_WINOTIFY:
                 try:
@@ -101,11 +124,9 @@ class SmartOfficeApiClient:
 
             if winsound is not None:
                 try:
-                    for _ in range(3):
-                        winsound.Beep(1100, 220)
-                        winsound.Beep(750, 220)
-                except Exception:
-                    winsound.MessageBeep(winsound.MB_ICONHAND)
+                    winsound.PlaySound(SIREN_WAV, winsound.SND_MEMORY)
+                except Exception as e:
+                    print("Sound error:", e)
 
         threading.Thread(target=_alert, daemon=True).start()
 
