@@ -103,33 +103,6 @@ class SmartOfficeApiClient:
         except Exception as e:
             return False, str(e)
 
-    def trigger_desktop_alert(self, alarm: dict):
-        """Play an unmistakable WAV siren and show a native Windows 10/11 toast."""
-        print(f"🔔 [DESKTOP ALERT FIRED] ID={alarm.get('id')} | {alarm.get('message')}")
-
-        def _alert():
-            if HAS_WINOTIFY:
-                try:
-                    toast = Notification(
-                        app_id="Smart Office IoT",
-                        title=f"[{alarm['severity']}] {alarm['source']}",
-                        msg=alarm["message"],
-                        duration="long",
-                    )
-                    toast.set_audio(audio.Reminder, loop=False)
-                    toast.add_actions(label="Open Web Dashboard", launch=self.client.api_base)
-                    toast.show()
-                except Exception as e:
-                    print("Toast error:", e)
-
-            if winsound is not None:
-                try:
-                    winsound.PlaySound(SIREN_WAV, winsound.SND_MEMORY)
-                except Exception as e:
-                    print("Sound error:", e)
-
-        threading.Thread(target=_alert, daemon=True).start()
-
     def send_rpc(self, method: str, params, timeout: float = 3.0) -> tuple[bool, int, str]:
         data = json.dumps({"method": method, "params": params}).encode("utf-8")
         req = urllib.request.Request(
@@ -548,6 +521,33 @@ class SmartOfficeDesktopApp:
             pady=4,
             command=save_and_close,
         ).pack(side="right")
+
+    def trigger_desktop_alert(self, alarm: dict):
+        """Play an unmistakable WAV siren and show a native Windows 10/11 toast."""
+        print(f"🔔 [DESKTOP ALERT FIRED] ID={alarm.get('id')} | {alarm.get('message')}")
+
+        def _alert():
+            if HAS_WINOTIFY:
+                try:
+                    toast = Notification(
+                        app_id="Smart Office IoT",
+                        title=f"[{alarm['severity']}] {alarm['source']}",
+                        msg=alarm["message"],
+                        duration="long",
+                    )
+                    toast.set_audio(audio.Reminder, loop=False)
+                    toast.add_actions(label="Open Web Dashboard", launch=self.client.api_base)
+                    toast.show()
+                except Exception as e:
+                    print("Toast error:", e)
+
+            if winsound is not None:
+                try:
+                    winsound.PlaySound(SIREN_WAV, winsound.SND_MEMORY)
+                except Exception as e:
+                    print("Sound error:", e)
+
+        threading.Thread(target=_alert, daemon=True).start()
 
     def send_rpc(self, method, params):
         def _worker():
