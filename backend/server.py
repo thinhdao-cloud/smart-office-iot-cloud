@@ -61,6 +61,9 @@ def short_time(ts: str) -> str:
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "finn_smart_office_alerts_9284")
+APP_DASHBOARD_URL = os.environ.get("APP_DASHBOARD_URL", "https://smart-office-iot-cloud.onrender.com/mobile")
+
 app = FastAPI(title="Custom Mini-ThingsBoard IoT Platform")
 
 app.add_middleware(
@@ -190,6 +193,31 @@ def send_notification(text: str):
         return
     threading.Thread(target=_post_telegram, args=(text,), daemon=True).start()
 
+def send_lockscreen_push(severity: str, source_node: str, message: str):
+    """Sends an urgent lock-screen push notification via ntfy.sh in a background thread."""
+    if not NTFY_TOPIC:
+        return
+
+    def _post():
+        try:
+            tags = "rotating_light,fire" if severity == "CRITICAL" else "rotating_light,shield"
+            req = urllib.request.Request(
+                f"https://ntfy.sh/{NTFY_TOPIC}",
+                data=message.encode("utf-8"),
+                headers={
+                    "Title": f"[{severity}] {source_node}",
+                    "Priority": "urgent",
+                    "Tags": tags,
+                    "Click": APP_DASHBOARD_URL,
+                },
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=5).close()
+        except Exception as e:
+            print(f"⚠️  [NTFY PUSH] Send failed: {e}")
+
+    threading.Thread(target=_post, daemon=True).start()
+
 def trigger_alarm(severity: str, source_node: str, message: str):
     now_str = db_timestamp()
     with get_db() as c:
@@ -197,6 +225,7 @@ def trigger_alarm(severity: str, source_node: str, message: str):
                      VALUES (?, ?, ?, ?, 1)''', (now_str, severity, source_node, message))
     print(f"🚨 [ALARM TRIGGERED] [{severity}] {source_node}: {message}")
     send_notification(f"🚨 Smart Office – {severity}\n📍 {source_node}\n{message}\n🕒 {now_str}")
+    send_lockscreen_push(severity, source_node, message)
 
 # =====================================================================
 # 2.5 CUSTOM THINGSBOARD RULE ENGINE
