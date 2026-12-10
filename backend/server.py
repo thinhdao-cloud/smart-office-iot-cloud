@@ -61,8 +61,21 @@ def short_time(ts: str) -> str:
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
-NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "finn_smart_office_alerts_9284")
-APP_DASHBOARD_URL = os.environ.get("APP_DASHBOARD_URL", "https://smart-office-iot-cloud.onrender.com/mobile")
+FIREBASE_SERVICE_ACCOUNT_JSON = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "")
+FCM_TOPIC = os.environ.get("FCM_TOPIC", "smart_office_alarms")
+FCM_READY = False
+
+if FIREBASE_SERVICE_ACCOUNT_JSON:
+    try:
+        import firebase_admin
+        from firebase_admin import credentials, messaging
+        cred_dict = json.loads(FIREBASE_SERVICE_ACCOUNT_JSON)
+        if not firebase_admin._apps:
+            firebase_admin.initialize_app(credentials.Certificate(cred_dict))
+        FCM_READY = True
+        print("🔔 [FCM] Firebase Cloud Messaging initialized.")
+    except Exception as e:
+        print(f"⚠️  [FCM] Init failed: {e}")
 
 app = FastAPI(title="Custom Mini-ThingsBoard IoT Platform")
 
@@ -194,27 +207,30 @@ def send_notification(text: str):
     threading.Thread(target=_post_telegram, args=(text,), daemon=True).start()
 
 def send_lockscreen_push(severity: str, source_node: str, message: str):
-    """Sends an urgent lock-screen push notification via ntfy.sh in a background thread."""
-    if not NTFY_TOPIC:
+    """Sends an urgent native Android push via Firebase Cloud Messaging."""
+    if not FCM_READY:
         return
 
     def _post():
         try:
-            tags = "rotating_light,fire" if severity == "CRITICAL" else "rotating_light,shield"
-            req = urllib.request.Request(
-                f"https://ntfy.sh/{NTFY_TOPIC}",
-                data=message.encode("utf-8"),
-                headers={
-                    "Title": f"[{severity}] {source_node}",
-                    "Priority": "urgent",
-                    "Tags": tags,
-                    "Click": APP_DASHBOARD_URL,
-                },
-                method="POST",
+            msg = messaging.Message(
+                topic=FCM_TOPIC,
+                notification=messaging.Notification(
+                    title=f"🚨 [{severity}] {source_node}",
+                    body=message,
+                ),
+                android=messaging.AndroidConfig(
+                    priority="high",
+                    notification=messaging.AndroidNotification(
+                        sound="default",
+                        color="#e11d48",
+                    ),
+                ),
             )
-            urllib.request.urlopen(req, timeout=5).close()
+            resp = messaging.send(msg)
+            print(f"📲 [FCM] Sent push: {resp}")
         except Exception as e:
-            print(f"⚠️  [NTFY PUSH] Send failed: {e}")
+            print(f"⚠️  [FCM] Send failed: {e}")
 
     threading.Thread(target=_post, daemon=True).start()
 

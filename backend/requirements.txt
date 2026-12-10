@@ -3,3 +3,4 @@ uvicorn
 paho-mqtt
 pydantic
 psycopg[binary]
+firebase-admin
