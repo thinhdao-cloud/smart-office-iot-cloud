@@ -1,0 +1,31 @@
+name: Keep Render Backend Warm
+
+on:
+  schedule:
+    # Ping every 10 minutes (Render free tier sleeps after 15 minutes of inactivity)
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    name: Ping /api/health
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake and verify Render health endpoint
+        run: |
+          URL="https://smart-office-iot-cloud.onrender.com/api/health"
+          echo "Pinging $URL ..."
+          # Allow up to 60s on cold start; retry once if Render returns 503 while spinning up
+          for attempt in 1 2; do
+            HTTP_CODE=$(curl -sS -o /tmp/health.json -w "%{http_code}" --max-time 60 "$URL" || echo "000")
+            echo "Attempt $attempt -> HTTP $HTTP_CODE"
+            if [ "$HTTP_CODE" = "200" ]; then
+              cat /tmp/health.json
+              echo ""
+              exit 0
+            fi
+            sleep 15
+          done
+          cat /tmp/health.json 2>/dev/null || true
+          echo ""
+          exit 1

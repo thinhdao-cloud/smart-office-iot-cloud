@@ -137,7 +137,7 @@ class _Cursor:
 @contextmanager
 def get_db():
     """One connection per unit of work; commits on success, always closes."""
-    conn = psycopg.connect(DATABASE_URL) if USE_POSTGRES else sqlite3.connect(DB_FILE)
+    conn = psycopg.connect(DATABASE_URL, connect_timeout=5) if USE_POSTGRES else sqlite3.connect(DB_FILE)
     try:
         yield _Cursor(conn.cursor())
         conn.commit()
@@ -428,8 +428,12 @@ def health_check():
         "status": "ok" if db_ok else "degraded",
         "database": ("postgres" if USE_POSTGRES else "sqlite") + ("" if db_ok else " (unreachable)"),
         "mqtt_connected": mqtt_client.is_connected(),
+        "mqtt_broker": MQTT_BROKER,
         "mqtt_tls": MQTT_USE_TLS,
         "mqtt_auth": bool(MQTT_USERNAME),
+        "api_key_enabled": bool(API_KEY),
+        "telegram_enabled": bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),
+        "fcm_ready": FCM_READY,
         "uptime_seconds": int(time.time() - STARTED_AT),
         "server_time": now_local().isoformat(timespec="seconds"),
     }

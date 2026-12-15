@@ -206,6 +206,7 @@ void setup() {
   // For Wokwi/demo TLS; for production hardware, pin the broker root CA with espClient.setCACert(...)
   espClient.setInsecure();
 #endif
+  client.setBufferSize(512);
   client.setServer(mqtt_server, mqtt_port);
   Serial.println(">>> ZONE 1 READY (Type 'tap', 'tap2', or 'hack' in Serial Monitor) <<<");
 }
@@ -221,6 +222,8 @@ void loop() {
       if (connected) {
         Serial.println("[MQTT] Zone 1 Connected!");
         publishPirState(digitalRead(PIN_PIR));
+      } else {
+        Serial.printf("[MQTT] Zone 1 Connect failed, rc=%d\n", client.state());
       }
     }
     client.loop();

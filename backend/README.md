@@ -13,16 +13,24 @@ API và cách deploy Render: xem `docs/1PLAN.md` mục 4–5. Chạy bằng Dock
 ## Biến môi trường
 | Biến | Mặc định | Tác dụng |
 |---|---|---|
+| `DATABASE_URL` | trống = SQLite | Lưu dữ liệu bền vững vào Postgres (Neon / Supabase) |
+| `MQTT_BROKER` | `broker.hivemq.com` | Hostname broker (vd: `xxxx.s1.eu.hivemq.cloud`) |
+| `MQTT_USE_TLS` | `false` | `true` để bật mã hóa TLS (port 8883 cho HiveMQ Cloud) |
+| `MQTT_PORT` | `8883` (TLS) / `1883` | Cổng kết nối MQTT |
+| `MQTT_USERNAME`, `MQTT_PASSWORD` | trống | Tài khoản xác thực broker MQTT |
+| `MQTT_TOPIC_PREFIX` | `finn_smart_office` | Tiền tố topic MQTT (nên đổi sang chuỗi khó đoán khi demo) |
 | `API_KEY` | trống = tắt | Bảo vệ `/api/rpc`, `/api/alarms/clear` |
-| `DATABASE_URL` | trống = SQLite | Lưu dữ liệu vào Postgres |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | trống = tắt | Thông báo alarm |
-| `MQTT_BROKER`, `MQTT_PORT` | `broker.hivemq.com`, `1883` | Đổi broker (vd. broker local khi test) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | trống = tắt | Thông báo alarm qua Telegram |
+| `FIREBASE_SERVICE_ACCOUNT_JSON`, `FCM_TOPIC` | trống / `smart_office_alarms` | Thông báo đẩy FCM tới Android |
 | `TZ_OFFSET_HOURS` | `7` | Múi giờ lưu và hiển thị (Render chạy giờ UTC) |
 
-Khi khởi động, server in trạng thái từng tính năng (DATABASE / API KEY / TELEGRAM).
+Khi khởi động, server in trạng thái từng tính năng (DATABASE / API KEY / TELEGRAM / FCM).
 
-## Kiểm tra sức khoẻ server
-`GET /api/health` → `status` (`ok`/`degraded`), loại database và có kết nối được không, MQTT đã kết nối chưa, uptime, giờ server. Dùng làm **Health Check Path** trên Render, hoặc cho dịch vụ ping định kỳ (vd. UptimeRobot) để server free đỡ bị ngủ.
+## Kiểm tra sức khoẻ & giữ ấm server Render
+`GET /api/health` → trả về `status` (`ok`/`degraded`), `database` (`postgres`/`sqlite`), `mqtt_connected`, `mqtt_broker`, `mqtt_tls`, `mqtt_auth`, `api_key_enabled`, `telegram_enabled`, `fcm_ready`, `uptime_seconds`, `server_time`.
+
+- **GitHub Actions Keep-Alive**: Đã có workflow `.github/workflows/keep-alive-render.yml` tự động ping `/api/health` mỗi **10 phút** (Render free ngủ sau 15 phút) — chỉ cần push lên GitHub là chạy.
+- **UptimeRobot (khuyên dùng kèm để ổn định hơn)**: Tạo monitor HTTP(s) trỏ tới `https://smart-office-iot-cloud.onrender.com/api/health`, chu kỳ 5 phút.
 
 ## Thời gian
 Dữ liệu lưu ngày + giờ (`YYYY-MM-DD HH:MM:SS`, giờ Việt Nam). API giữ trường `time` (chỉ giờ) cho các client hiện có và thêm trường `timestamp` (đầy đủ). File CSV xuất đầy đủ ngày giờ. Dữ liệu cũ chỉ có giờ vẫn hiển thị bình thường.

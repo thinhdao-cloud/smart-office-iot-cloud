@@ -45,6 +45,10 @@ class TestBackendServerApi(unittest.TestCase):
         self.assertEqual(body["status"], "ok")
         self.assertTrue(body["mqtt_tls"])
         self.assertTrue(body["mqtt_auth"])
+        self.assertTrue(body["api_key_enabled"])
+        self.assertIn("mqtt_broker", body)
+        self.assertIn("telegram_enabled", body)
+        self.assertIn("fcm_ready", body)
 
     def test_telemetry_latest_schema(self):
         res = self.client.get("/api/telemetry/latest")
