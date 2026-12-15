@@ -157,6 +157,7 @@ void setup() {
   // For Wokwi/demo TLS; for production hardware, pin the broker root CA with espClient.setCACert(...)
   espClient.setInsecure();
 #endif
+  client.setBufferSize(512);
   client.setServer(mqtt_server, mqtt_port);
   client.setCallback(mqttCallback);
   Serial.println(">>> ZONE 2 READY (Independent Auto-Fan & Auto-Light) <<<");
@@ -171,8 +172,11 @@ void loop() {
           ? client.connect(id.c_str(), mqtt_user, mqtt_pass)
           : client.connect(id.c_str());
       if (connected) {
+        Serial.println("[MQTT] Zone 2 Connected!");
         client.subscribe(topic_rpc);
         publishTelemetry();
+      } else {
+        Serial.printf("[MQTT] Zone 2 Connect failed, rc=%d\n", client.state());
       }
     }
     client.loop();
