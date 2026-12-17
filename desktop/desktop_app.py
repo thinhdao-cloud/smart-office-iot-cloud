@@ -1,16 +1,17 @@
 import io
-import math
-import struct
-import wave
 import json
+import math
 import os
+import struct
 import threading
 import tkinter as tk
 from tkinter import messagebox
 import urllib.error
 import urllib.request
+import wave
 import webbrowser
 from pathlib import Path
+
 
 def _build_siren_wav() -> bytes:
     sample_rate = 22050
@@ -26,6 +27,7 @@ def _build_siren_wav() -> bytes:
                 frames += struct.pack("<h", sample)
         wf.writeframes(frames)
     return buf.getvalue()
+
 
 SIREN_WAV = _build_siren_wav()
 
@@ -43,6 +45,45 @@ except ImportError:
 DEFAULT_API_BASE = "https://smart-office-iot-cloud.onrender.com"
 CONFIG_PATH = Path.home() / ".smartoffice_desktop.json"
 
+THEMES = {
+    "light": {
+        "bg": "#FFFFFF",
+        "surface": "#F5F5F7",
+        "surface_raised": "#EBEBED",
+        "card": "#FFFFFF",
+        "ink": "#000000",
+        "body": "#1D1D1F",
+        "muted": "#6E6E73",
+        "faint": "#86868B",
+        "border": "#D2D2D7",
+        "primary": "#0071E3",
+        "on_primary": "#FFFFFF",
+        "warm": "#B64400",
+        "ok": "#1E7E34",
+        "danger": "#C92A2A",
+        "alarm_bg": "#FFF2F0",
+        "alarm_border": "#F2B8B5",
+    },
+    "dark": {
+        "bg": "#090F16",
+        "surface": "#181D24",
+        "surface_raised": "#242930",
+        "card": "#111720",
+        "ink": "#F5F9FE",
+        "body": "#E5EAF0",
+        "muted": "#9BA0A6",
+        "faint": "#6E757D",
+        "border": "#30353B",
+        "primary": "#007BF7",
+        "on_primary": "#FFFFFF",
+        "warm": "#FF8A4C",
+        "ok": "#34C759",
+        "danger": "#FF5C5C",
+        "alarm_bg": "#2A1618",
+        "alarm_border": "#6E2B30",
+    },
+}
+
 
 def normalize_url(url: str) -> str:
     return (url or "").strip().rstrip("/")
@@ -52,6 +93,7 @@ def load_config(config_path: Path = CONFIG_PATH) -> dict:
     """Load persisted desktop settings, falling back to environment variables."""
     api_base = normalize_url(os.environ.get("SMART_OFFICE_API_URL", DEFAULT_API_BASE))
     api_key = os.environ.get("SMART_OFFICE_API_KEY", "")
+    theme = "light"
     if config_path.exists():
         try:
             saved = json.loads(config_path.read_text(encoding="utf-8"))
@@ -59,15 +101,18 @@ def load_config(config_path: Path = CONFIG_PATH) -> dict:
                 api_base = normalize_url(saved["api_base"])
             if saved.get("api_key"):
                 api_key = saved["api_key"]
+            if saved.get("theme") in THEMES:
+                theme = saved["theme"]
         except Exception:
             pass
-    return {"api_base": api_base or DEFAULT_API_BASE, "api_key": api_key}
+    return {"api_base": api_base or DEFAULT_API_BASE, "api_key": api_key, "theme": theme}
 
 
-def save_config(api_base: str, api_key: str, config_path: Path = CONFIG_PATH) -> None:
+def save_config(api_base: str, api_key: str, config_path: Path = CONFIG_PATH, theme: str = "light") -> None:
     payload = {
         "api_base": normalize_url(api_base) or DEFAULT_API_BASE,
         "api_key": (api_key or "").strip(),
+        "theme": theme if theme in THEMES else "light",
     }
     config_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -87,7 +132,7 @@ class SmartOfficeApiClient:
             headers["X-API-Key"] = self.api_key
         return headers
 
-    def get_latest_telemetry(self, timeout: float = 2.0) -> dict:
+    def get_latest_telemetry(self, timeout: float = 3.0) -> dict:
         req = urllib.request.Request(f"{self.api_base}/api/telemetry/latest", method="GET")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -133,514 +178,608 @@ class SmartOfficeApiClient:
         except Exception as e:
             return False, 0, str(e)
 
+    def get_ai_insights(self, timeout: float = 12.0) -> tuple[bool, dict]:
+        req = urllib.request.Request(f"{self.api_base}/api/ai/insights", method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return True, json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            return False, {"source": "Lỗi kết nối", "summary": str(e)}
+
 
 class SmartOfficeDesktopApp:
-    def __init__(self, root):
+    """User-focused Apple-style Desktop Companion for Smart Office IoT."""
+
+    def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("Smart Office IoT - Reception & Security Desktop Client")
-        self.root.geometry("760x660")
-        self.root.configure(bg="#0f172a")
-        self.root.resizable(False, False)
-        self.last_alarm_id = None
+        self.root.title("Smart Office — Ứng dụng Nhân viên (Desktop)")
+        self.root.geometry("980x610")
+        self.root.minsize(920, 560)
 
         cfg = load_config()
         self.client = SmartOfficeApiClient(cfg["api_base"], cfg["api_key"])
+        self.theme_name = cfg.get("theme", "light")
+        self.last_alarm_id = None
+        self._poll_in_flight = False
+        self._latest_data = None
 
-        # Header
-        header_frame = tk.Frame(root, bg="#1e293b", padx=20, pady=12)
-        header_frame.pack(fill="x")
+        self._build_ui()
+        self._apply_theme()
+        self.root.after(150, self._schedule_poll)
 
-        title_row = tk.Frame(header_frame, bg="#1e293b")
-        title_row.pack(fill="x")
-        tk.Label(
-            title_row,
-            text="🏢 SMART OFFICE DESKTOP CONTROL CENTER",
-            font=("Segoe UI", 14, "bold"),
-            fg="#38bdf8",
-            bg="#1e293b",
-        ).pack(side="left")
+    @property
+    def c(self) -> dict:
+        return THEMES[self.theme_name]
 
-        btn_group = tk.Frame(title_row, bg="#1e293b")
-        btn_group.pack(side="right")
+    def _build_ui(self):
+        # 1. Top Navigation Bar (44px Apple style)
+        self.nav = tk.Frame(self.root, height=48, padx=16, pady=8)
+        self.nav.pack(fill="x")
 
-        tk.Button(
-            btn_group,
-            text="⚙️ Settings",
-            bg="#334155",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=10,
-            pady=3,
-            command=self.open_settings_dialog,
-        ).pack(side="right", padx=(6, 0))
+        self.nav_left = tk.Frame(self.nav)
+        self.nav_left.pack(side="left")
+        self.live_dot = tk.Label(self.nav_left, text="●", font=("Segoe UI", 10))
+        self.live_dot.pack(side="left", padx=(0, 6))
+        self.brand_lbl = tk.Label(self.nav_left, text="Smart Office", font=("Segoe UI", 13, "bold"))
+        self.brand_lbl.pack(side="left")
+        self.brand_sub = tk.Label(self.nav_left, text="  ·  Ứng dụng Điều khiển Nhân viên", font=("Segoe UI", 10))
+        self.brand_sub.pack(side="left")
 
-        tk.Button(
-            btn_group,
-            text="📥 Export Attendance (.CSV)",
-            bg="#059669",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=10,
-            pady=3,
-            command=lambda: webbrowser.open(f"{self.client.api_base}/api/export/csv"),
-        ).pack(side="right")
+        self.nav_right = tk.Frame(self.nav)
+        self.nav_right.pack(side="right")
+        self.sync_lbl = tk.Label(self.nav_right, text="Đồng bộ: --", font=("Consolas", 9))
+        self.sync_lbl.pack(side="left", padx=(0, 10))
 
-        self.lbl_sync = tk.Label(
-            header_frame,
-            text=f"Connecting to {self.client.api_base}...",
-            font=("Consolas", 9),
-            fg="#94a3b8",
-            bg="#1e293b",
+        self.btn_web = tk.Button(
+            self.nav_right, text="Web Admin", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=10, pady=4, cursor="hand2",
+            command=lambda: webbrowser.open(self.client.api_base),
         )
-        self.lbl_sync.pack(anchor="w", pady=(4, 0))
+        self.btn_web.pack(side="left", padx=(0, 6))
 
-        self.lbl_feedback = tk.Label(
-            header_frame,
-            text="",
-            font=("Segoe UI", 9, "bold"),
-            fg="#fbbf24",
-            bg="#1e293b",
+        self.btn_theme = tk.Button(
+            self.nav_right, text="Chế độ tối", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=10, pady=4, cursor="hand2",
+            command=self._toggle_theme,
         )
-        self.lbl_feedback.pack(anchor="w")
+        self.btn_theme.pack(side="left", padx=(0, 6))
 
-        # Dynamic Red Alarm Banner (Hidden when no alarms)
-        self.alarm_frame = tk.Frame(
-            root,
-            bg="#881337",
-            padx=15,
-            pady=8,
-            highlightbackground="#f43f5e",
-            highlightthickness=2,
+        self.btn_settings = tk.Button(
+            self.nav_right, text="Cài đặt", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=12, pady=4, cursor="hand2",
+            command=self._open_settings_dialog,
         )
-        self.lbl_alarm = tk.Label(
-            self.alarm_frame,
-            text="🚨 ACTIVE ALARM",
-            font=("Segoe UI", 9, "bold"),
-            fg="#fecdd3",
-            bg="#881337",
-            justify="left",
+        self.btn_settings.pack(side="left")
+
+        self.nav_divider = tk.Frame(self.root, height=1)
+        self.nav_divider.pack(fill="x")
+
+        # Main workspace container
+        self.main = tk.Frame(self.root, padx=16, pady=12)
+        self.main.pack(fill="both", expand=True)
+
+        # 2. Compact Alarm Banner (hidden by default)
+        self.alarm_frame = tk.Frame(self.main, padx=12, pady=8, highlightthickness=1)
+        self.alarm_row = tk.Frame(self.alarm_frame)
+        self.alarm_row.pack(fill="x")
+        self.alarm_lbl = tk.Label(self.alarm_row, text="", font=("Segoe UI", 9, "bold"), anchor="w", justify="left")
+        self.alarm_lbl.pack(side="left", fill="x", expand=True)
+        self.btn_clear_alarm = tk.Button(
+            self.alarm_row, text="Xác nhận & Xóa", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
+            command=self._clear_alarms,
         )
-        self.lbl_alarm.pack(side="left", fill="x", expand=True)
-        tk.Button(
-            self.alarm_frame,
-            text="✓ CLEAR ALARMS",
-            bg="#e11d48",
-            fg="white",
-            font=("Segoe UI", 8, "bold"),
-            relief="flat",
-            padx=8,
-            pady=3,
-            command=self.clear_alarms,
-        ).pack(side="right")
+        self.btn_clear_alarm.pack(side="right", padx=(8, 0))
 
-        # Main Metric Cards Frame
-        self.cards_frame = tk.Frame(root, bg="#0f172a", padx=20, pady=12)
-        self.cards_frame.pack(fill="x")
+        # 3. Smart Bar (Comfort + Power + Eco Status + AI Assistant)
+        self.smart_bar = tk.Frame(self.main, padx=14, pady=8, highlightthickness=1)
+        self.smart_bar.pack(fill="x", pady=(0, 12))
 
-        self.val_temp = self.create_card(self.cards_frame, "TEMPERATURE", "-- °C", "#fb7185", 0)
-        self.val_hum = self.create_card(self.cards_frame, "HUMIDITY", "-- %", "#38bdf8", 1)
-        self.val_ldr = self.create_card(self.cards_frame, "LIGHT (LDR)", "--", "#fbbf24", 2)
-        self.val_pir = self.create_card(self.cards_frame, "MEETING ROOM", "VACANT", "#34d399", 3)
+        self.smart_left = tk.Frame(self.smart_bar)
+        self.smart_left.pack(side="left", fill="x", expand=True)
+        self.lbl_comfort = tk.Label(self.smart_left, text="Tiện nghi: --/100", font=("Segoe UI", 10, "bold"))
+        self.lbl_comfort.pack(side="left", padx=(0, 14))
+        self.lbl_power = tk.Label(self.smart_left, text="Công suất: -- W", font=("Segoe UI", 10))
+        self.lbl_power.pack(side="left", padx=(0, 14))
+        self.lbl_eco = tk.Label(self.smart_left, text="Eco Liên Phòng: --", font=("Segoe UI", 9))
+        self.lbl_eco.pack(side="left")
 
-        # Control Panel Frame (Decoupled Subsystem Controls)
-        ctrl_frame = tk.LabelFrame(
-            root,
-            text=" ⚡ Remote RPC & Decoupled Edge Automation Controls ",
-            font=("Segoe UI", 10, "bold"),
-            fg="#e2e8f0",
-            bg="#1e293b",
-            bd=1,
-            padx=15,
-            pady=10,
+        self.btn_ai = tk.Button(
+            self.smart_bar, text="AI Phân tích", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=14, pady=5, cursor="hand2",
+            command=self._run_ai_insights,
         )
-        ctrl_frame.pack(fill="x", padx=20, pady=5)
+        self.btn_ai.pack(side="right")
 
-        # Row 0: After-Hours PIR Security Alarm
-        self.lbl_sec = tk.Label(
-            ctrl_frame,
-            text="🛡️ After-Hours PIR Alarm: DISARMED",
-            font=("Segoe UI", 10, "bold"),
-            fg="#94a3b8",
-            bg="#1e293b",
+        # Optional collapsible AI output drawer
+        self.ai_box = tk.Frame(self.main, padx=14, pady=10, highlightthickness=1)
+        self.ai_head = tk.Frame(self.ai_box)
+        self.ai_head.pack(fill="x", pady=(0, 4))
+        self.ai_src_lbl = tk.Label(self.ai_head, text="Trợ lý AI Smart Office", font=("Segoe UI", 9, "bold"))
+        self.ai_src_lbl.pack(side="left")
+        self.btn_ai_close = tk.Button(
+            self.ai_head, text="Đóng", font=("Segoe UI", 8, "bold"),
+            relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
+            command=lambda: self.ai_box.pack_forget(),
         )
-        self.lbl_sec.grid(row=0, column=0, sticky="w", pady=6)
-        tk.Button(
-            ctrl_frame,
-            text="ARM ALARM",
-            bg="#e11d48",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=11,
-            relief="flat",
-            command=lambda: self.send_rpc("setSecurityArmed", True),
-        ).grid(row=0, column=1, padx=4)
-        tk.Button(
-            ctrl_frame,
-            text="DISARM",
-            bg="#475569",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=11,
-            relief="flat",
-            command=lambda: self.send_rpc("setSecurityArmed", False),
-        ).grid(row=0, column=2, padx=4)
-        tk.Button(
-            ctrl_frame,
-            text="Restore ALL Auto",
-            bg="#0891b2",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=14,
-            relief="flat",
-            command=lambda: self.send_rpc("setAutoMode", True),
-        ).grid(row=0, column=3, padx=4)
+        self.btn_ai_close.pack(side="right")
+        self.ai_body_lbl = tk.Label(self.ai_box, text="", font=("Segoe UI", 9), justify="left", anchor="w", wraplength=900)
+        self.ai_body_lbl.pack(fill="x")
 
-        # Row 1: AC / Ventilation Fan (Independent Auto/Manual)
-        self.lbl_fan = tk.Label(
-            ctrl_frame,
-            text="❄️ AC Fan: OFF [AUTO]",
-            font=("Segoe UI", 10, "bold"),
-            fg="#cbd5e1",
-            bg="#1e293b",
+        # 4. Two-Zone Side-by-Side Workspace (1 single frame!)
+        self.zones = tk.Frame(self.main)
+        self.zones.pack(fill="both", expand=True)
+        self.zones.columnconfigure(0, weight=10, uniform="z")
+        self.zones.columnconfigure(1, weight=12, uniform="z")
+        self.zones.rowconfigure(0, weight=1)
+
+        # --- LEFT: ZONE 1 (Meeting Room & Entrance) ---
+        self.z1_panel = tk.Frame(self.zones, padx=14, pady=14, highlightthickness=1)
+        self.z1_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+
+        self.z1_eyebrow = tk.Label(self.z1_panel, text="ZONE 1 · ESP32-S3", font=("Segoe UI", 8, "bold"), anchor="w")
+        self.z1_eyebrow.pack(fill="x")
+        self.z1_title = tk.Label(self.z1_panel, text="Lối vào & Phòng họp", font=("Segoe UI", 14, "bold"), anchor="w")
+        self.z1_title.pack(fill="x")
+        self.z1_mods = tk.Label(
+            self.z1_panel,
+            text="RFID MFRC522 · Khóa Servo · PIR · OLED · Buzzer",
+            font=("Segoe UI", 9), anchor="w",
         )
-        self.lbl_fan.grid(row=1, column=0, sticky="w", pady=6)
-        tk.Button(
-            ctrl_frame,
-            text="FAN ON",
-            bg="#2563eb",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=11,
-            relief="flat",
-            command=lambda: self.send_rpc("setFan", True),
-        ).grid(row=1, column=1, padx=4)
-        tk.Button(
-            ctrl_frame,
-            text="FAN OFF",
-            bg="#475569",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=11,
-            relief="flat",
-            command=lambda: self.send_rpc("setFan", False),
-        ).grid(row=1, column=2, padx=4)
-        tk.Button(
-            ctrl_frame,
-            text="🤖 AUTO FAN",
-            bg="#0d9488",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=14,
-            relief="flat",
-            command=lambda: self.send_rpc("setAutoFan", True),
-        ).grid(row=1, column=3, padx=4)
+        self.z1_mods.pack(fill="x", pady=(2, 12))
 
-        # Row 2: Workspace Lighting (Independent Auto/Manual)
-        self.lbl_light = tk.Label(
-            ctrl_frame,
-            text="💡 Office Light: OFF [AUTO]",
-            font=("Segoe UI", 10, "bold"),
-            fg="#cbd5e1",
-            bg="#1e293b",
+        # Zone 1 Card: PIR Meeting Room
+        self.card_pir = tk.Frame(self.z1_panel, padx=12, pady=10, highlightthickness=1)
+        self.card_pir.pack(fill="x", pady=(0, 10))
+        self.lbl_pir_k = tk.Label(self.card_pir, text="TRẠNG THÁI PHÒNG HỌP (PIR)", font=("Segoe UI", 8, "bold"), anchor="w")
+        self.lbl_pir_k.pack(fill="x")
+        self.lbl_pir_v = tk.Label(self.card_pir, text="Phòng trống", font=("Segoe UI", 16, "bold"), anchor="w")
+        self.lbl_pir_v.pack(fill="x", pady=(2, 0))
+
+        # Zone 1 Card: Door & Remote Unlock
+        self.card_door = tk.Frame(self.z1_panel, padx=12, pady=10, highlightthickness=1)
+        self.card_door.pack(fill="x", pady=(0, 10))
+        self.lbl_door_k = tk.Label(self.card_door, text="CỬA RA VÀO (RFID · SERVO)", font=("Segoe UI", 8, "bold"), anchor="w")
+        self.lbl_door_k.pack(fill="x")
+        self.lbl_door_v = tk.Label(self.card_door, text="Đã khóa", font=("Segoe UI", 16, "bold"), anchor="w")
+        self.lbl_door_v.pack(fill="x", pady=(2, 2))
+        self.lbl_last_emp = tk.Label(self.card_door, text="Quẹt gần nhất: Chưa có", font=("Segoe UI", 9), anchor="w")
+        self.lbl_last_emp.pack(fill="x", pady=(0, 10))
+
+        self.btn_unlock = tk.Button(
+            self.card_door, text="Mở khóa cửa từ xa (4 giây)", font=("Segoe UI", 10, "bold"),
+            relief="flat", bd=0, pady=8, cursor="hand2",
+            command=lambda: self._send_rpc("unlockDoor", True),
         )
-        self.lbl_light.grid(row=2, column=0, sticky="w", pady=6)
-        tk.Button(
-            ctrl_frame,
-            text="LIGHT ON",
-            bg="#d97706",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=11,
-            relief="flat",
-            command=lambda: self.send_rpc("setLight", True),
-        ).grid(row=2, column=1, padx=4)
-        tk.Button(
-            ctrl_frame,
-            text="LIGHT OFF",
-            bg="#475569",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=11,
-            relief="flat",
-            command=lambda: self.send_rpc("setLight", False),
-        ).grid(row=2, column=2, padx=4)
-        tk.Button(
-            ctrl_frame,
-            text="🤖 AUTO LIGHT",
-            bg="#0d9488",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            width=14,
-            relief="flat",
-            command=lambda: self.send_rpc("setAutoLight", True),
-        ).grid(row=2, column=3, padx=4)
+        self.btn_unlock.pack(fill="x")
 
-        ctrl_frame.columnconfigure(0, weight=1)
+        # Zone 1 Card: After-hours Security status + quick toggle
+        self.card_sec = tk.Frame(self.z1_panel, padx=12, pady=10, highlightthickness=1)
+        self.card_sec.pack(fill="x")
+        self.sec_top = tk.Frame(self.card_sec)
+        self.sec_top.pack(fill="x", pady=(0, 8))
+        self.lbl_sec_k = tk.Label(self.sec_top, text="AN NINH NGOÀI GIỜ (PIR)", font=("Segoe UI", 8, "bold"))
+        self.lbl_sec_k.pack(side="left")
+        self.lbl_sec_v = tk.Label(self.sec_top, text="Đang tắt", font=("Segoe UI", 10, "bold"))
+        self.lbl_sec_v.pack(side="right")
 
-        # Zone 1 RFID Access Log Frame
-        rfid_frame = tk.LabelFrame(
-            root,
-            text=" 🔐 Zone 1: Live Employee RFID Attendance Feed ",
-            font=("Segoe UI", 10, "bold"),
-            fg="#e2e8f0",
-            bg="#1e293b",
-            bd=1,
-            padx=15,
-            pady=8,
+        self.sec_btns = tk.Frame(self.card_sec)
+        self.sec_btns.pack(fill="x")
+        self.btn_arm = tk.Button(
+            self.sec_btns, text="Bật báo động", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, pady=6, cursor="hand2",
+            command=lambda: self._send_rpc("setSecurityArmed", True),
         )
-        rfid_frame.pack(fill="both", expand=True, padx=20, pady=10)
-
-        self.rfid_list = tk.Listbox(
-            rfid_frame,
-            bg="#0f172a",
-            fg="#38bdf8",
-            font=("Consolas", 9),
-            bd=0,
-            highlightthickness=0,
+        self.btn_arm.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.btn_disarm = tk.Button(
+            self.sec_btns, text="Tắt", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, pady=6, cursor="hand2",
+            command=lambda: self._send_rpc("setSecurityArmed", False),
         )
-        self.rfid_list.pack(fill="both", expand=True)
+        self.btn_disarm.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
-        self.poll_server()
+        # --- RIGHT: ZONE 2 (Workspace Sensors & Actuators) ---
+        self.z2_panel = tk.Frame(self.zones, padx=14, pady=14, highlightthickness=1)
+        self.z2_panel.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
 
-    def create_card(self, parent, title, initial, color, col):
-        frame = tk.Frame(
-            parent,
-            bg="#1e293b",
-            padx=12,
-            pady=10,
-            highlightbackground="#334155",
-            highlightthickness=1,
+        self.z2_head = tk.Frame(self.z2_panel)
+        self.z2_head.pack(fill="x")
+        self.z2_head_left = tk.Frame(self.z2_head)
+        self.z2_head_left.pack(side="left", fill="x", expand=True)
+        self.z2_eyebrow = tk.Label(self.z2_head_left, text="ZONE 2 · ESP32-S3", font=("Segoe UI", 8, "bold"), anchor="w")
+        self.z2_eyebrow.pack(fill="x")
+        self.z2_title = tk.Label(self.z2_head_left, text="Không gian Làm việc", font=("Segoe UI", 14, "bold"), anchor="w")
+        self.z2_title.pack(fill="x")
+
+        self.btn_auto_all = tk.Button(
+            self.z2_head, text="Tự động tất cả", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=10, pady=5, cursor="hand2",
+            command=lambda: self._send_rpc("setAutoMode", True),
         )
-        frame.grid(row=0, column=col, padx=5, sticky="ew")
-        parent.columnconfigure(col, weight=1)
-        tk.Label(frame, text=title, font=("Segoe UI", 8, "bold"), fg="#94a3b8", bg="#1e293b").pack(anchor="w")
-        val_lbl = tk.Label(frame, text=initial, font=("Segoe UI", 15, "bold"), fg=color, bg="#1e293b")
-        val_lbl.pack(anchor="w", pady=(4, 0))
-        return val_lbl
+        self.btn_auto_all.pack(side="right", anchor="n")
 
-    def _set_feedback(self, message: str, color: str = "#fbbf24"):
-        self.lbl_feedback.config(text=message, fg=color)
+        self.z2_mods = tk.Label(
+            self.z2_panel,
+            text="DHT22 (Nhiệt/Ẩm) · LDR Ánh sáng · Relay Quạt · Relay Đèn",
+            font=("Segoe UI", 9), anchor="w",
+        )
+        self.z2_mods.pack(fill="x", pady=(2, 12))
 
-    def _handle_action_result(self, action_name: str, ok: bool, status_code: int, detail: str):
-        if ok:
-            self._set_feedback(f"✓ {action_name} sent", "#34d399")
-        elif status_code == 401:
-            self._set_feedback("🔒 401 Unauthorized – bấm ⚙️ Settings để nhập API Key", "#fb7185")
-        else:
-            self._set_feedback(f"⚠️ {action_name} failed ({status_code or 'network'}): {detail}", "#fb7185")
+        # 3 Sensor Cards Row
+        self.sensors_row = tk.Frame(self.z2_panel)
+        self.sensors_row.pack(fill="x", pady=(0, 12))
+        for col in range(3):
+            self.sensors_row.columnconfigure(col, weight=1, uniform="s")
 
-    def open_settings_dialog(self):
+        self.card_temp, self.lbl_temp_k, self.lbl_temp_v, self.lbl_temp_sub = self._make_sensor_card(
+            self.sensors_row, 0, "NHIỆT ĐỘ · DHT22", "-- °C", ">28°C quạt · >35°C báo"
+        )
+        self.card_hum, self.lbl_hum_k, self.lbl_hum_v, self.lbl_hum_sub = self._make_sensor_card(
+            self.sensors_row, 1, "ĐỘ ẨM · DHT22", "-- %", "Cảm biến GPIO 4"
+        )
+        self.card_ldr, self.lbl_ldr_k, self.lbl_ldr_v, self.lbl_ldr_sub = self._make_sensor_card(
+            self.sensors_row, 2, "ÁNH SÁNG · LDR", "--", ">2000 tự bật đèn"
+        )
+
+        # Actuator Card: Fan
+        self.card_fan = tk.Frame(self.z2_panel, padx=12, pady=12, highlightthickness=1)
+        self.card_fan.pack(fill="x", pady=(0, 10))
+        self.fan_top = tk.Frame(self.card_fan)
+        self.fan_top.pack(fill="x", pady=(0, 8))
+        self.lbl_fan_k = tk.Label(self.fan_top, text="QUẠT ĐIỀU HÒA (RELAY GPIO 7)", font=("Segoe UI", 8, "bold"))
+        self.lbl_fan_k.pack(side="left")
+        self.lbl_fan_v = tk.Label(self.fan_top, text="Đang tắt · AUTO", font=("Segoe UI", 10, "bold"))
+        self.lbl_fan_v.pack(side="right")
+
+        self.fan_btns = tk.Frame(self.card_fan)
+        self.fan_btns.pack(fill="x")
+        self.btn_fan_on = tk.Button(self.fan_btns, text="Bật", font=("Segoe UI", 9, "bold"), relief="flat", bd=0, pady=6, cursor="hand2", command=lambda: self._send_rpc("setFan", True))
+        self.btn_fan_off = tk.Button(self.fan_btns, text="Tắt", font=("Segoe UI", 9, "bold"), relief="flat", bd=0, pady=6, cursor="hand2", command=lambda: self._send_rpc("setFan", False))
+        self.btn_fan_auto = tk.Button(self.fan_btns, text="Tự động", font=("Segoe UI", 9, "bold"), relief="flat", bd=0, pady=6, cursor="hand2", command=lambda: self._send_rpc("setAutoFan", True))
+        self.btn_fan_on.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.btn_fan_off.pack(side="left", fill="x", expand=True, padx=4)
+        self.btn_fan_auto.pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        # Actuator Card: Light
+        self.card_light = tk.Frame(self.z2_panel, padx=12, pady=12, highlightthickness=1)
+        self.card_light.pack(fill="x")
+        self.light_top = tk.Frame(self.card_light)
+        self.light_top.pack(fill="x", pady=(0, 8))
+        self.lbl_light_k = tk.Label(self.light_top, text="ĐÈN VĂN PHÒNG (RELAY GPIO 6)", font=("Segoe UI", 8, "bold"))
+        self.lbl_light_k.pack(side="left")
+        self.lbl_light_v = tk.Label(self.light_top, text="Đang tắt · AUTO", font=("Segoe UI", 10, "bold"))
+        self.lbl_light_v.pack(side="right")
+
+        self.light_btns = tk.Frame(self.card_light)
+        self.light_btns.pack(fill="x")
+        self.btn_light_on = tk.Button(self.light_btns, text="Bật", font=("Segoe UI", 9, "bold"), relief="flat", bd=0, pady=6, cursor="hand2", command=lambda: self._send_rpc("setLight", True))
+        self.btn_light_off = tk.Button(self.light_btns, text="Tắt", font=("Segoe UI", 9, "bold"), relief="flat", bd=0, pady=6, cursor="hand2", command=lambda: self._send_rpc("setLight", False))
+        self.btn_light_auto = tk.Button(self.light_btns, text="Tự động", font=("Segoe UI", 9, "bold"), relief="flat", bd=0, pady=6, cursor="hand2", command=lambda: self._send_rpc("setAutoLight", True))
+        self.btn_light_on.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.btn_light_off.pack(side="left", fill="x", expand=True, padx=4)
+        self.btn_light_auto.pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        # Footer status line
+        self.status_bar = tk.Label(self.main, text="", font=("Segoe UI", 9), anchor="w")
+        self.status_bar.pack(fill="x", pady=(10, 0))
+
+    def _make_sensor_card(self, parent, col, title, val, sub):
+        padx = (0, 6) if col == 0 else ((6, 0) if col == 2 else 3)
+        card = tk.Frame(parent, padx=10, pady=10, highlightthickness=1)
+        card.grid(row=0, column=col, sticky="nsew", padx=padx)
+        lk = tk.Label(card, text=title, font=("Segoe UI", 8, "bold"), anchor="w")
+        lk.pack(fill="x")
+        lv = tk.Label(card, text=val, font=("Segoe UI", 18, "bold"), anchor="w")
+        lv.pack(fill="x", pady=(4, 2))
+        ls = tk.Label(card, text=sub, font=("Segoe UI", 8), anchor="w")
+        ls.pack(fill="x")
+        return card, lk, lv, ls
+
+    def _apply_theme(self):
+        c = self.c
+        self.root.configure(bg=c["bg"])
+        self.nav.configure(bg=c["bg"])
+        self.nav_left.configure(bg=c["bg"])
+        self.nav_right.configure(bg=c["bg"])
+        self.nav_divider.configure(bg=c["border"])
+        self.live_dot.configure(bg=c["bg"], fg=c["ok"])
+        self.brand_lbl.configure(bg=c["bg"], fg=c["ink"])
+        self.brand_sub.configure(bg=c["bg"], fg=c["muted"])
+        self.sync_lbl.configure(bg=c["bg"], fg=c["muted"])
+        self.btn_web.configure(bg=c["surface"], fg=c["ink"])
+        self.btn_theme.configure(
+            bg=c["surface"], fg=c["ink"],
+            text="Chế độ sáng" if self.theme_name == "dark" else "Chế độ tối",
+        )
+        self.btn_settings.configure(bg=c["primary"], fg=c["on_primary"])
+
+        self.main.configure(bg=c["bg"])
+        self.alarm_frame.configure(bg=c["alarm_bg"], highlightbackground=c["alarm_border"], highlightcolor=c["alarm_border"])
+        self.alarm_row.configure(bg=c["alarm_bg"])
+        self.alarm_lbl.configure(bg=c["alarm_bg"], fg=c["danger"])
+        self.btn_clear_alarm.configure(bg=c["danger"], fg="#FFFFFF")
+
+        self.smart_bar.configure(bg=c["surface"], highlightbackground=c["border"], highlightcolor=c["border"])
+        self.smart_left.configure(bg=c["surface"])
+        self.lbl_comfort.configure(bg=c["surface"], fg=c["ink"])
+        self.lbl_power.configure(bg=c["surface"], fg=c["body"])
+        self.lbl_eco.configure(bg=c["surface"], fg=c["muted"])
+        self.btn_ai.configure(bg=c["primary"], fg=c["on_primary"])
+
+        self.ai_box.configure(bg=c["surface"], highlightbackground=c["border"], highlightcolor=c["border"])
+        self.ai_head.configure(bg=c["surface"])
+        self.ai_src_lbl.configure(bg=c["surface"], fg=c["primary"])
+        self.btn_ai_close.configure(bg=c["surface_raised"], fg=c["ink"])
+        self.ai_body_lbl.configure(bg=c["surface"], fg=c["body"])
+
+        self.zones.configure(bg=c["bg"])
+        for panel in (self.z1_panel, self.z2_panel):
+            panel.configure(bg=c["surface"], highlightbackground=c["border"], highlightcolor=c["border"])
+
+        self.z1_eyebrow.configure(bg=c["surface"], fg=c["primary"])
+        self.z1_title.configure(bg=c["surface"], fg=c["ink"])
+        self.z1_mods.configure(bg=c["surface"], fg=c["muted"])
+        self.z2_head.configure(bg=c["surface"])
+        self.z2_head_left.configure(bg=c["surface"])
+        self.z2_eyebrow.configure(bg=c["surface"], fg=c["primary"])
+        self.z2_title.configure(bg=c["surface"], fg=c["ink"])
+        self.z2_mods.configure(bg=c["surface"], fg=c["muted"])
+        self.btn_auto_all.configure(bg=c["card"], fg=c["primary"])
+        self.sensors_row.configure(bg=c["surface"])
+
+        for card in (self.card_pir, self.card_door, self.card_sec, self.card_temp, self.card_hum, self.card_ldr, self.card_fan, self.card_light):
+            card.configure(bg=c["card"], highlightbackground=c["border"], highlightcolor=c["border"])
+
+        for lbl in (self.lbl_pir_k, self.lbl_door_k, self.lbl_sec_k, self.lbl_temp_k, self.lbl_hum_k, self.lbl_ldr_k, self.lbl_fan_k, self.lbl_light_k):
+            lbl.configure(bg=c["card"], fg=c["muted"])
+
+        for lbl in (self.lbl_last_emp, self.lbl_temp_sub, self.lbl_hum_sub, self.lbl_ldr_sub):
+            lbl.configure(bg=c["card"], fg=c["faint"])
+
+        self.lbl_pir_v.configure(bg=c["card"])
+        self.lbl_door_v.configure(bg=c["card"], fg=c["ink"])
+        self.lbl_sec_v.configure(bg=c["card"], fg=c["ink"])
+        self.lbl_temp_v.configure(bg=c["card"], fg=c["warm"])
+        self.lbl_hum_v.configure(bg=c["card"], fg=c["primary"])
+        self.lbl_ldr_v.configure(bg=c["card"], fg=c["ink"])
+        self.lbl_fan_v.configure(bg=c["card"], fg=c["ink"])
+        self.lbl_light_v.configure(bg=c["card"], fg=c["ink"])
+
+        for frame in (self.sec_top, self.sec_btns, self.fan_top, self.fan_btns, self.light_top, self.light_btns):
+            frame.configure(bg=c["card"])
+
+        self.btn_unlock.configure(bg=c["primary"], fg=c["on_primary"])
+        for btn in (self.btn_arm, self.btn_disarm, self.btn_fan_on, self.btn_fan_off, self.btn_fan_auto, self.btn_light_on, self.btn_light_off, self.btn_light_auto):
+            btn.configure(bg=c["surface_raised"], fg=c["ink"])
+
+        self.status_bar.configure(bg=c["bg"], fg=c["muted"])
+        if self._latest_data:
+            self._render_data(self._latest_data)
+
+    def _toggle_theme(self):
+        self.theme_name = "dark" if self.theme_name == "light" else "light"
+        try:
+            save_config(self.client.api_base, self.client.api_key, theme=self.theme_name)
+        except Exception:
+            pass
+        self._apply_theme()
+
+    def _notify_alarm(self, alarm: dict):
+        title = f"[{alarm.get('severity', 'ALARM')}] {alarm.get('source', 'Smart Office')}"
+        msg = alarm.get("message", "Phát hiện cảnh báo mới!")
+        if winsound is not None:
+            try:
+                winsound.PlaySound(SIREN_WAV, winsound.SND_MEMORY | winsound.SND_ASYNC)
+            except Exception:
+                pass
+        if HAS_WINOTIFY:
+            try:
+                toast = Notification(app_id="Smart Office Desktop", title=title, msg=msg, duration="short")
+                toast.set_audio(audio.Default, loop=False)
+                toast.show()
+            except Exception:
+                pass
+
+    def _send_rpc(self, method: str, params):
+        self.status_bar.configure(text=f"Đang gửi lệnh {method}...")
+
+        def _worker():
+            ok, code, msg = self.client.send_rpc(method, params)
+            def _done():
+                if ok:
+                    self.status_bar.configure(text=f"Đã gửi lệnh thành công: {method}")
+                    self._poll_once()
+                elif code == 401:
+                    self.status_bar.configure(text="Lỗi 401: Cần nhập API Key đúng trong Cài đặt.")
+                else:
+                    self.status_bar.configure(text=f"Không gửi được lệnh ({code}): {msg}")
+            self.root.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _clear_alarms(self):
+        def _worker():
+            ok, code, msg = self.client.clear_alarms()
+            def _done():
+                if ok:
+                    self.last_alarm_id = None
+                    self.status_bar.configure(text="Đã xác nhận và xóa cảnh báo.")
+                    self._poll_once()
+                elif code == 401:
+                    self.status_bar.configure(text="Lỗi 401: Cần nhập API Key đúng trong Cài đặt.")
+                else:
+                    self.status_bar.configure(text=f"Lỗi xóa cảnh báo: {msg}")
+            self.root.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _run_ai_insights(self):
+        self.btn_ai.configure(state="disabled", text="Đang phân tích...")
+        self.ai_body_lbl.configure(text="Đang tổng hợp dữ liệu cảm biến, RFID và cảnh báo...")
+        self.ai_box.pack(fill="x", before=self.zones, pady=(0, 12))
+
+        def _worker():
+            ok, data = self.client.get_ai_insights()
+            def _done():
+                self.btn_ai.configure(state="normal", text="AI Phân tích")
+                self.ai_src_lbl.configure(text=f"Trợ lý AI · {data.get('source', 'Smart Analytics')}")
+                self.ai_body_lbl.configure(text=data.get("summary", "Không có dữ liệu."))
+            self.root.after(0, _done)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _open_settings_dialog(self):
+        c = self.c
         win = tk.Toplevel(self.root)
-        win.title("Server & API Key Settings")
-        win.geometry("440x230")
-        win.configure(bg="#1e293b")
-        win.resizable(False, False)
+        win.title("Cài đặt kết nối — Smart Office")
+        win.geometry("460x260")
+        win.configure(bg=c["bg"])
         win.transient(self.root)
         win.grab_set()
 
-        tk.Label(win, text="Server URL:", font=("Segoe UI", 9, "bold"), fg="#e2e8f0", bg="#1e293b").pack(
-            anchor="w", padx=18, pady=(14, 2)
-        )
         url_var = tk.StringVar(value=self.client.api_base)
-        tk.Entry(win, textvariable=url_var, font=("Consolas", 10), bg="#0f172a", fg="white", insertbackground="white").pack(
-            fill="x", padx=18
-        )
-
-        tk.Label(
-            win,
-            text="API Key (X-API-Key, để trống nếu server chưa bật):",
-            font=("Segoe UI", 9, "bold"),
-            fg="#e2e8f0",
-            bg="#1e293b",
-        ).pack(anchor="w", padx=18, pady=(12, 2))
         key_var = tk.StringVar(value=self.client.api_key)
-        tk.Entry(
-            win,
-            textvariable=key_var,
-            show="*",
-            font=("Consolas", 10),
-            bg="#0f172a",
-            fg="white",
-            insertbackground="white",
-        ).pack(fill="x", padx=18)
 
-        status_lbl = tk.Label(win, text="", font=("Consolas", 8), fg="#94a3b8", bg="#1e293b")
-        status_lbl.pack(anchor="w", padx=18, pady=(8, 0))
+        body = tk.Frame(win, bg=c["bg"], padx=20, pady=16)
+        body.pack(fill="both", expand=True)
 
-        def test_health():
-            status_lbl.config(text="Testing /api/health...", fg="#94a3b8")
+        tk.Label(body, text="Địa chỉ Server (Render / Local)", font=("Segoe UI", 9, "bold"), bg=c["bg"], fg=c["muted"]).pack(anchor="w")
+        tk.Entry(body, textvariable=url_var, font=("Segoe UI", 10), bg=c["surface"], fg=c["ink"], insertbackground=c["ink"], relief="flat").pack(fill="x", ipady=6, pady=(4, 12))
 
-            def _run():
-                temp_client = SmartOfficeApiClient(url_var.get(), key_var.get())
-                ok, msg = temp_client.check_health()
-                self.root.after(
-                    0,
-                    lambda: status_lbl.config(
-                        text=f"{'✅' if ok else '❌'} {msg[:60]}",
-                        fg="#34d399" if ok else "#fb7185",
-                    ),
-                )
+        tk.Label(body, text="API Key (X-API-Key, để trống nếu server chưa bật)", font=("Segoe UI", 9, "bold"), bg=c["bg"], fg=c["muted"]).pack(anchor="w")
+        tk.Entry(body, textvariable=key_var, show="*", font=("Segoe UI", 10), bg=c["surface"], fg=c["ink"], insertbackground=c["ink"], relief="flat").pack(fill="x", ipady=6, pady=(4, 12))
 
-            threading.Thread(target=_run, daemon=True).start()
+        test_lbl = tk.Label(body, text="", font=("Segoe UI", 9), bg=c["bg"], fg=c["muted"], anchor="w", wraplength=410)
+        test_lbl.pack(fill="x", pady=(0, 10))
 
-        def save_and_close():
+        btn_row = tk.Frame(body, bg=c["bg"])
+        btn_row.pack(fill="x")
+
+        def _test():
+            tmp = SmartOfficeApiClient(url_var.get(), key_var.get())
+            ok, msg = tmp.check_health()
+            test_lbl.configure(text=("Kết nối OK: " if ok else "Lỗi: ") + msg[:120], fg=c["ok"] if ok else c["danger"])
+
+        def _save():
             new_url = normalize_url(url_var.get()) or DEFAULT_API_BASE
             new_key = key_var.get().strip()
-            self.client.api_base = new_url
-            self.client.api_key = new_key
-            try:
-                save_config(new_url, new_key)
-            except Exception as e:
-                messagebox.showwarning("Config Save Warning", f"Could not save config file: {e}")
-            self._set_feedback(f"⚙️ Updated server: {new_url}", "#38bdf8")
+            save_config(new_url, new_key, theme=self.theme_name)
+            self.client = SmartOfficeApiClient(new_url, new_key)
+            self.status_bar.configure(text=f"Đã lưu cấu hình server: {new_url}")
             win.destroy()
+            self._poll_once()
 
-        btn_row = tk.Frame(win, bg="#1e293b")
-        btn_row.pack(fill="x", padx=18, pady=(14, 0))
-        tk.Button(
-            btn_row,
-            text="Test /api/health",
-            bg="#334155",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=10,
-            pady=4,
-            command=test_health,
-        ).pack(side="left")
-        tk.Button(
-            btn_row,
-            text="Save",
-            bg="#0284c7",
-            fg="white",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=14,
-            pady=4,
-            command=save_and_close,
-        ).pack(side="right")
+        tk.Button(btn_row, text="Kiểm tra /api/health", font=("Segoe UI", 9, "bold"), bg=c["surface_raised"], fg=c["ink"], relief="flat", padx=12, pady=6, cursor="hand2", command=_test).pack(side="left")
+        tk.Button(btn_row, text="Lưu", font=("Segoe UI", 9, "bold"), bg=c["primary"], fg=c["on_primary"], relief="flat", padx=18, pady=6, cursor="hand2", command=_save).pack(side="right")
 
-    def trigger_desktop_alert(self, alarm: dict):
-        """Play an unmistakable WAV siren and show a native Windows 10/11 toast."""
-        print(f"🔔 [DESKTOP ALERT FIRED] ID={alarm.get('id')} | {alarm.get('message')}")
+    def _schedule_poll(self):
+        self._poll_once()
+        self.root.after(1500, self._schedule_poll)
 
-        def _alert():
-            if HAS_WINOTIFY:
-                try:
-                    toast = Notification(
-                        app_id="Smart Office IoT",
-                        title=f"[{alarm['severity']}] {alarm['source']}",
-                        msg=alarm["message"],
-                        duration="long",
-                    )
-                    toast.set_audio(audio.Reminder, loop=False)
-                    toast.add_actions(label="Open Web Dashboard", launch=self.client.api_base)
-                    toast.show()
-                except Exception as e:
-                    print("Toast error:", e)
+    def _poll_once(self):
+        if self._poll_in_flight:
+            return
+        self._poll_in_flight = True
 
-            if winsound is not None:
-                try:
-                    winsound.PlaySound(SIREN_WAV, winsound.SND_MEMORY)
-                except Exception as e:
-                    print("Sound error:", e)
-
-        threading.Thread(target=_alert, daemon=True).start()
-
-    def send_rpc(self, method, params):
         def _worker():
-            ok, code, detail = self.client.send_rpc(method, params)
-            self.root.after(0, self._handle_action_result, f"RPC {method}", ok, code, detail)
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def clear_alarms(self):
-        def _worker():
-            ok, code, detail = self.client.clear_alarms()
-            self.root.after(0, self._handle_action_result, "Clear alarms", ok, code, detail)
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def poll_server(self):
-        def _fetch():
             try:
-                payload = self.client.get_latest_telemetry(timeout=5.0)
-                self.root.after(0, self.update_ui, payload)
-            except Exception:
-                self.root.after(
-                    0,
-                    lambda: self.lbl_sync.config(
-                        text=f"⚠️ Server Offline ({self.client.api_base}) – bấm ⚙️ Settings để đổi URL",
-                        fg="#fb7185",
-                    ),
-                )
+                data = self.client.get_latest_telemetry()
+                self.root.after(0, lambda: self._on_poll_success(data))
+            except Exception as e:
+                err_txt = str(e)
+                self.root.after(0, lambda: self._on_poll_error(err_txt))
             finally:
-                self.root.after(1000, self.poll_server)
+                self._poll_in_flight = False
 
-        threading.Thread(target=_fetch, daemon=True).start()
+        threading.Thread(target=_worker, daemon=True).start()
 
-    def update_ui(self, data):
-        z2 = data["live"]["zone2"]
-        z1 = data["live"]["zone1"]
-        alarms = data.get("alarms", [])
+    def _on_poll_error(self, err_txt: str):
+        self.live_dot.configure(fg=self.c["danger"])
+        self.sync_lbl.configure(text="Mất kết nối")
+        self.status_bar.configure(text=f"Không kết nối được {self.client.api_base}: {err_txt[:90]}")
 
-        # Show/Hide Red Alarm Banner & trigger Sound + Windows Toast on NEW alarm ID
+    def _on_poll_success(self, data: dict):
+        self._latest_data = data
+        self.live_dot.configure(fg=self.c["ok"])
+        self._render_data(data)
+
+    def _render_data(self, data: dict):
+        c = self.c
+        z1 = data.get("live", {}).get("zone1", {})
+        z2 = data.get("live", {}).get("zone2", {})
+        analytics = data.get("analytics") or {}
+        cross = data.get("cross_zone") or {}
+        alarms = data.get("alarms") or []
+
+        updated = z2.get("updated_at", "--")
+        self.sync_lbl.configure(text="Đồng bộ: " + ("Đang chờ" if updated == "Waiting..." else str(updated)))
+
+        # Smart Strip
+        if analytics:
+            self.lbl_comfort.configure(text=f"Tiện nghi: {analytics.get('comfort_score', '--')}/100 ({analytics.get('comfort_label', '--')})")
+            self.lbl_power.configure(text=f"Công suất: {analytics.get('power_watts', '--')} W")
+        if cross:
+            eco_on = cross.get("eco_mode_enabled", False)
+            self.lbl_eco.configure(text=f"Eco Liên Phòng: {'Bật' if eco_on else 'Tắt'} ({cross.get('eco_saved_events', 0)} lần)")
+
+        # Zone 1
+        occ = bool(z1.get("occupied", False))
+        self.lbl_pir_v.configure(text="Có người" if occ else "Phòng trống", fg=c["warm"] if occ else c["ok"])
+
+        door_unlocked = z1.get("door") == "UNLOCKED"
+        self.lbl_door_v.configure(text="Đang mở khóa" if door_unlocked else "Đã khóa", fg=c["primary"] if door_unlocked else c["ink"])
+        emp = z1.get("last_employee", "None")
+        self.lbl_last_emp.configure(text=f"Quẹt gần nhất: {emp}" if emp and emp != "None" else "Quẹt gần nhất: Chưa có")
+
+        armed = bool(z1.get("security_armed", False))
+        self.lbl_sec_v.configure(text="Đang bật" if armed else "Đang tắt", fg=c["danger"] if armed else c["muted"])
+        self.btn_arm.configure(bg=c["danger"] if armed else c["surface_raised"], fg="#FFFFFF" if armed else c["ink"])
+        self.btn_disarm.configure(bg=c["surface_raised"] if armed else c["primary"], fg=c["ink"] if armed else c["on_primary"])
+
+        # Zone 2 Sensors
+        self.lbl_temp_v.configure(text=f"{float(z2.get('temperature', 0.0)):.1f} °C")
+        self.lbl_hum_v.configure(text=f"{float(z2.get('humidity', 0.0)):.1f} %")
+        self.lbl_ldr_v.configure(text=f"{int(z2.get('light_level', 0))}")
+
+        # Zone 2 Actuators
+        fan = bool(z2.get("fan", False))
+        af = bool(z2.get("auto_fan", z2.get("auto_mode", True)))
+        self.lbl_fan_v.configure(
+            text=f"{'Đang bật' if fan else 'Đang tắt'} · {'AUTO' if af else 'THỦ CÔNG'}",
+            fg=c["primary"] if fan else c["muted"],
+        )
+        self._style_tri_buttons(self.btn_fan_on, self.btn_fan_off, self.btn_fan_auto, fan, af)
+
+        light = bool(z2.get("light", False))
+        al = bool(z2.get("auto_light", z2.get("auto_mode", True)))
+        self.lbl_light_v.configure(
+            text=f"{'Đang bật' if light else 'Đang tắt'} · {'AUTO' if al else 'THỦ CÔNG'}",
+            fg=c["warm"] if light else c["muted"],
+        )
+        self._style_tri_buttons(self.btn_light_on, self.btn_light_off, self.btn_light_auto, light, al)
+
+        # Alarms
         if alarms:
-            self.alarm_frame.pack(fill="x", padx=20, pady=(10, 0), before=self.cards_frame)
-            top_a = alarms[0]
-            self.lbl_alarm.config(text=f"🚨 [{top_a['severity']}] {top_a['source']}: {top_a['message']}")
-            alarm_id = top_a.get("id")
-            if alarm_id != self.last_alarm_id:
-                self.last_alarm_id = alarm_id
-                self.trigger_desktop_alert(top_a)
+            top = alarms[0]
+            self.alarm_lbl.configure(text=f"[{top.get('severity', 'ALARM')}] {top.get('source', '')}: {top.get('message', '')}")
+            if not self.alarm_frame.winfo_ismapped():
+                self.alarm_frame.pack(fill="x", before=self.smart_bar, pady=(0, 10))
+            if top.get("id") != self.last_alarm_id:
+                self.last_alarm_id = top.get("id")
+                self._notify_alarm(top)
         else:
-            self.alarm_frame.pack_forget()
+            if self.alarm_frame.winfo_ismapped():
+                self.alarm_frame.pack_forget()
             self.last_alarm_id = None
 
-        self.lbl_sync.config(
-            text=f"Connected to {self.client.api_base} | Last Sync: {z2['updated_at']}",
-            fg="#34d399",
-        )
-        self.val_temp.config(text=f"{z2['temperature']:.1f} °C")
-        self.val_hum.config(text=f"{z2['humidity']:.1f} %")
-        self.val_ldr.config(text=f"{z2['light_level']}")
-        self.val_pir.config(
-            text="OCCUPIED" if z1["occupied"] else "VACANT",
-            fg="#fbbf24" if z1["occupied"] else "#34d399",
-        )
-
-        self.lbl_sec.config(
-            text=f"🛡️ After-Hours PIR Alarm: {'ARMED (Active)' if z1['security_armed'] else 'DISARMED'}",
-            fg="#fb7185" if z1["security_armed"] else "#94a3b8",
-        )
-
-        auto_fan = z2.get("auto_fan", z2.get("auto_mode", True))
-        auto_light = z2.get("auto_light", z2.get("auto_mode", True))
-
-        fan_mode_tag = "🤖 AUTO (>28°C)" if auto_fan else "🖐️ MANUAL"
-        light_mode_tag = "🤖 AUTO (>2000)" if auto_light else "🖐️ MANUAL"
-
-        self.lbl_fan.config(
-            text=f"❄️ AC Fan: {'🟢 ON' if z2['fan'] else '⚪ OFF'}  [{fan_mode_tag}]",
-            fg="#38bdf8" if auto_fan else "#fbbf24",
-        )
-        self.lbl_light.config(
-            text=f"💡 Office Light: {'🟡 ON' if z2['light'] else '⚪ OFF'}  [{light_mode_tag}]",
-            fg="#38bdf8" if auto_light else "#fbbf24",
-        )
-
-        self.rfid_list.delete(0, tk.END)
-        logs = data.get("access_logs", [])
-        if not logs:
-            self.rfid_list.insert(tk.END, "  Waiting for RFID card swipe in Wokwi Zone 1 (type 'tap' or 'hack')...")
-        for log in logs:
-            icon = "✅" if log["status"] == "GRANTED" else "❌"
-            self.rfid_list.insert(
-                tk.END,
-                f" {log['time']} | UID: {log['badge']} | {log['name']} | {icon} {log['status']} | Door: {log['door']}",
-            )
+    def _style_tri_buttons(self, btn_on, btn_off, btn_auto, state: bool, is_auto: bool):
+        c = self.c
+        active_key = "auto" if is_auto else ("on" if state else "off")
+        for key, btn in (("on", btn_on), ("off", btn_off), ("auto", btn_auto)):
+            if key == active_key:
+                btn.configure(bg=c["primary"], fg=c["on_primary"])
+            else:
+                btn.configure(bg=c["surface_raised"], fg=c["ink"])
 
 
 if __name__ == "__main__":

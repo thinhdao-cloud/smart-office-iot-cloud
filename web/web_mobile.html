@@ -1,92 +1,433 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <script>
+        try {
+            const saved = localStorage.getItem("color-scheme");
+            if (saved === "light" || saved === "dark") {
+                document.querySelector('meta[name="color-scheme"]').content = saved;
+            }
+        } catch (e) {}
+    </script>
     <title>Smart Office Mobile</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --font-text: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+            --bg: light-dark(#FFFFFF, #090F16);
+            --surface: light-dark(#F5F5F7, #181D24);
+            --surface-raised: light-dark(#EBEBED, #242930);
+            --nav-bg: light-dark(rgba(255, 255, 255, 0.85), rgba(9, 15, 22, 0.85));
+            --ink: light-dark(#000000, #F5F9FE);
+            --body: light-dark(#1D1D1F, #E5EAF0);
+            --muted: light-dark(#6E6E73, #9BA0A6);
+            --hairline: light-dark(#D2D2D7, #30353B);
+            --primary: light-dark(#0071E3, #007BF7);
+            --on-primary: #FFFFFF;
+            --accent-warm: light-dark(#B64400, #FF8A4C);
+            --status-ok: light-dark(#1E7E34, #34C759);
+            --status-danger: light-dark(#C92A2A, #FF5C5C);
+            --alarm-bg: light-dark(#FFF2F0, #2A1618);
+            --alarm-border: light-dark(#F2B8B5, #6E2B30);
+        }
+
+        :root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+        :root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+
+        *, *::before, *::after { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--body);
+            font-family: var(--font-text);
+            font-size: 16px;
+            line-height: 1.4;
+            letter-spacing: -0.02em;
+            padding-bottom: 40px;
+        }
+
+        button:focus-visible, a:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
+        }
+
+        .top-bar {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            height: 52px;
+            padding: 0 16px;
+            background: var(--nav-bg);
+            backdrop-filter: saturate(180%) blur(20px);
+            -webkit-backdrop-filter: saturate(180%) blur(20px);
+            border-bottom: 1px solid var(--hairline);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .top-title {
+            font-family: var(--font-display);
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--ink);
+            margin: 0;
+        }
+
+        .top-sync {
+            font-size: 11px;
+            color: var(--muted);
+            font-family: var(--font-mono);
+            margin: 0;
+        }
+
+        .top-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn-pill {
+            border-radius: 9999px;
+            font-family: var(--font-text);
+            font-size: 12px;
+            font-weight: 600;
+            padding: 7px 12px;
+            border: 1px solid transparent;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .btn-primary { background: var(--primary); color: var(--on-primary); }
+        .btn-subtle { background: var(--surface); color: var(--ink); border-color: var(--hairline); }
+        .btn-danger { background: var(--status-danger); color: #FFFFFF; }
+
+        .theme-label-light { display: none; }
+        .theme-label-dark { display: inline; }
+        @media (prefers-color-scheme: dark) {
+            :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-label-light { display: inline; }
+            :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-label-dark { display: none; }
+        }
+        :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-label-light { display: inline; }
+        :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-label-dark { display: none; }
+
+        .wrap {
+            max-width: 540px;
+            margin: 0 auto;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        .alarm-card {
+            display: none;
+            background: var(--alarm-bg);
+            border: 1px solid var(--alarm-border);
+            border-radius: 20px;
+            padding: 16px;
+        }
+        .alarm-card.is-visible { display: block; }
+        .alarm-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+        .alarm-heading {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--status-danger);
+        }
+        .alarm-msg {
+            font-size: 12px;
+            font-family: var(--font-mono);
+            margin: 0;
+        }
+
+        .zone-block {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .zone-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            margin: 0;
+        }
+
+        .zone-heading {
+            font-family: var(--font-display);
+            font-size: 22px;
+            font-weight: 600;
+            color: var(--ink);
+            margin: 2px 0 4px;
+        }
+
+        .zone-modules {
+            font-size: 12px;
+            color: var(--muted);
+            margin: 0;
+        }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--hairline);
+            border-radius: 22px;
+            padding: 16px;
+        }
+
+        .row-between {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .k-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--muted);
+            text-transform: uppercase;
+            margin: 0 0 4px;
+        }
+
+        .k-val {
+            font-family: var(--font-display);
+            font-size: 20px;
+            font-weight: 600;
+            color: var(--ink);
+            margin: 0;
+        }
+
+        .k-sub {
+            font-size: 12px;
+            color: var(--muted);
+            margin: 4px 0 0;
+        }
+
+        .is-ok { color: var(--status-ok); }
+        .is-warm { color: var(--accent-warm); }
+        .is-blue { color: var(--primary); }
+        .is-danger { color: var(--status-danger); }
+
+        .grid-3 {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .metric-mini {
+            text-align: center;
+            padding: 14px 8px;
+        }
+
+        .metric-mini .k-val {
+            font-size: 22px;
+        }
+
+        .full-btn {
+            width: 100%;
+            min-height: 44px;
+            border-radius: 9999px;
+            border: 1px solid var(--hairline);
+            background: var(--surface);
+            color: var(--ink);
+            font-family: var(--font-text);
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .full-btn.is-armed {
+            background: var(--alarm-bg);
+            border-color: var(--alarm-border);
+            color: var(--status-danger);
+        }
+
+        .btn-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .ctrl-btn {
+            width: 100%;
+            min-height: 40px;
+            border-radius: 9999px;
+            border: none;
+            font-family: var(--font-text);
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .ctrl-btn.primary { background: var(--primary); color: var(--on-primary); }
+        .ctrl-btn.secondary { background: var(--surface-raised); color: var(--ink); }
+    </style>
 </head>
-<body class="bg-black text-white min-h-screen flex flex-col justify-between select-none font-sans pb-16">
-    <div class="bg-slate-900 px-5 py-4 border-b border-slate-800 flex justify-between items-center sticky top-0 z-10">
+<body>
+    <header class="top-bar">
         <div>
-            <h1 class="text-lg font-bold text-cyan-400">📱 SmartOffice Companion</h1>
-            <p id="m-sync" class="text-[11px] text-slate-400">Syncing...</p>
+            <h1 class="top-title">Smart Office</h1>
+            <p id="m-sync" class="top-sync">Đang đồng bộ...</p>
         </div>
-        <button onclick="rpc('setAutoMode', true)" class="px-3 py-1 rounded-full text-xs font-bold bg-teal-600 text-white">Restore All Auto</button>
-    </div>
+        <div class="top-actions">
+            <button type="button" class="btn-pill btn-subtle" onclick="toggleTheme()">
+                <span class="theme-label-dark">Tối</span>
+                <span class="theme-label-light">Sáng</span>
+            </button>
+            <button type="button" onclick="rpc('setAutoMode', true)" class="btn-pill btn-primary">Tự động</button>
+        </div>
+    </header>
 
-    <div class="p-4 space-y-4">
-        <div id="m-alarm" class="hidden bg-rose-950 border-2 border-rose-500 rounded-2xl p-3.5 animate-pulse">
-            <div class="flex justify-between items-center mb-1">
-                <span class="text-xs font-extrabold text-rose-300 uppercase">🚨 SECURITY / HAZARD ALARM</span>
-                <button onclick="clearAlarms()" class="bg-rose-600 text-white text-[10px] font-bold px-2.5 py-1 rounded">CLEAR</button>
+    <main class="wrap">
+        <section id="m-alarm" class="alarm-card" role="alert">
+            <div class="alarm-top">
+                <span class="alarm-heading">Cảnh báo An ninh / Môi trường</span>
+                <button type="button" onclick="clearAlarms()" class="btn-pill btn-danger">Xóa</button>
             </div>
-            <p id="m-alarm-txt" class="text-xs text-rose-200 font-mono"></p>
-        </div>
+            <p id="m-alarm-txt" class="alarm-msg"></p>
+        </section>
 
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+        <!-- ZONE 1 -->
+        <section class="zone-block">
             <div>
-                <p class="text-xs text-slate-400 uppercase">Zone 1 Meeting Room</p>
-                <p id="m-pir" class="text-xl font-bold text-emerald-400 mt-0.5">✅ VACANT</p>
+                <p class="zone-label">Zone 1 · ESP32-S3</p>
+                <h2 class="zone-heading">Lối vào &amp; Phòng họp</h2>
+                <p class="zone-modules">RFID MFRC522 · Servo · PIR · OLED · Buzzer</p>
             </div>
-            <div class="text-right">
-                <p class="text-xs text-slate-400">Last Staff Entry</p>
-                <p id="m-badge" class="text-xs font-bold text-cyan-300">None</p>
-            </div>
-        </div>
 
-        <div class="grid grid-cols-3 gap-3">
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center">
-                <p class="text-[10px] text-slate-400 uppercase">Temp</p>
-                <p id="m-temp" class="text-xl font-bold text-rose-400 mt-1">--°C</p>
-            </div>
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center">
-                <p class="text-[10px] text-slate-400 uppercase">Humidity</p>
-                <p id="m-hum" class="text-xl font-bold text-sky-400 mt-1">--%</p>
-            </div>
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 text-center">
-                <p class="text-[10px] text-slate-400 uppercase">Brightness</p>
-                <p id="m-ldr" class="text-xl font-bold text-amber-400 mt-1">--</p>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-            <div class="p-4 rounded-2xl border border-slate-800 bg-slate-900">
-                <div class="flex justify-between items-center mb-2">
-                    <span class="text-xl">❄️</span>
-                    <button onclick="rpc('setAutoFan', true)" class="text-[10px] bg-teal-700 px-2 py-0.5 rounded font-bold">AUTO</button>
+            <div class="card row-between">
+                <div>
+                    <p class="k-label">Phòng họp (PIR)</p>
+                    <p id="m-pir" class="k-val is-ok">Phòng trống</p>
+                    <p id="m-door" class="k-sub">Cửa: Đã khóa</p>
                 </div>
-                <p class="font-bold text-sm">AC Ventilation</p>
-                <p id="m-fan-txt" class="text-xs text-cyan-400 mt-0.5 mb-2">OFF [AUTO]</p>
-                <button onclick="toggleFan()" class="w-full py-1.5 rounded bg-blue-600 text-xs font-bold">Toggle Manual</button>
-            </div>
-
-            <div class="p-4 rounded-2xl border border-slate-800 bg-slate-900">
-                <div class="flex justify-between items-center mb-2">
-                    <span class="text-xl">💡</span>
-                    <button onclick="rpc('setAutoLight', true)" class="text-[10px] bg-teal-700 px-2 py-0.5 rounded font-bold">AUTO</button>
+                <div style="text-align:right">
+                    <p class="k-label">Quẹt thẻ gần nhất</p>
+                    <p id="m-badge" class="k-val" style="font-size:14px">Chưa có</p>
                 </div>
-                <p class="font-bold text-sm">Office Lights</p>
-                <p id="m-light-txt" class="text-xs text-cyan-400 mt-0.5 mb-2">OFF [AUTO]</p>
-                <button onclick="toggleLight()" class="w-full py-1.5 rounded bg-amber-500 text-slate-950 text-xs font-bold">Toggle Manual</button>
             </div>
-        </div>
 
-        <button onclick="toggleSec()" id="btn-sec" class="w-full py-3 rounded-2xl border border-slate-700 bg-slate-900 font-bold text-sm">
-            🛡️ After-Hours Alarm: DISARMED
-        </button>
-    </div>
+            <button type="button" onclick="rpc('unlockDoor', true)" class="ctrl-btn primary" style="min-height:44px;font-size:14px">
+                Mở khóa cửa từ xa (4 giây)
+            </button>
+        </section>
+
+        <!-- SMART AI & ECO -->
+        <section class="zone-block">
+            <div class="card">
+                <div class="row-between" style="margin-bottom:8px">
+                    <div>
+                        <p class="k-label">Trợ lý AI &amp; Eco Liên Phòng</p>
+                        <p id="m-comfort" class="k-sub" style="margin:0">Tiện nghi: --/100 · Công suất: -- W</p>
+                    </div>
+                    <button type="button" id="m-ai-btn" onclick="runMobileAi()" class="btn-pill btn-primary">AI Phân tích</button>
+                </div>
+                <p id="m-ai-out" class="k-sub" style="white-space:pre-line;display:none;margin-top:8px"></p>
+            </div>
+        </section>
+
+        <!-- ZONE 2 -->
+        <section class="zone-block">
+            <div>
+                <p class="zone-label">Zone 2 · ESP32-S3</p>
+                <h2 class="zone-heading">Không gian Làm việc</h2>
+                <p class="zone-modules">DHT22 · LDR · Relay Quạt · Relay Đèn</p>
+            </div>
+
+            <div class="grid-3">
+                <div class="card metric-mini">
+                    <p class="k-label">Nhiệt độ</p>
+                    <p id="m-temp" class="k-val is-warm">--°C</p>
+                </div>
+                <div class="card metric-mini">
+                    <p class="k-label">Độ ẩm</p>
+                    <p id="m-hum" class="k-val is-blue">--%</p>
+                </div>
+                <div class="card metric-mini">
+                    <p class="k-label">Ánh sáng</p>
+                    <p id="m-ldr" class="k-val">--</p>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <p class="k-label">Quạt điều hòa</p>
+                    <p id="m-fan-txt" class="k-val" style="font-size:17px">Tắt · AUTO</p>
+                    <div class="btn-stack">
+                        <button type="button" onclick="toggleFan()" class="ctrl-btn primary">Bật / Tắt</button>
+                        <button type="button" onclick="rpc('setAutoFan', true)" class="ctrl-btn secondary">Tự động</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <p class="k-label">Đèn văn phòng</p>
+                    <p id="m-light-txt" class="k-val" style="font-size:17px">Tắt · AUTO</p>
+                    <div class="btn-stack">
+                        <button type="button" onclick="toggleLight()" class="ctrl-btn primary">Bật / Tắt</button>
+                        <button type="button" onclick="rpc('setAutoLight', true)" class="ctrl-btn secondary">Tự động</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
 
     <script>
-        let fanState = false, lightState = false, secState = false;
-        // Control endpoints need the X-API-Key header when the server sets API_KEY.
+        let fanState = false, lightState = false;
+
+        function getSystemScheme() {
+            return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        function getRenderedScheme() {
+            const meta = document.querySelector('meta[name="color-scheme"]');
+            if (meta && (meta.content === 'dark' || meta.content === 'light')) return meta.content;
+            return getSystemScheme();
+        }
+        function toggleTheme() {
+            const target = getRenderedScheme() === 'dark' ? 'light' : 'dark';
+            const meta = document.querySelector('meta[name="color-scheme"]');
+            try {
+                if (target === getSystemScheme()) {
+                    localStorage.removeItem('color-scheme');
+                    if (meta) meta.content = 'light dark';
+                } else {
+                    localStorage.setItem('color-scheme', target);
+                    if (meta) meta.content = target;
+                }
+            } catch (e) {
+                if (meta) meta.content = target;
+            }
+        }
+
         function getApiKey() { try { return localStorage.getItem('so_api_key') || ''; } catch (e) { return ''; } }
         async function postApi(url, body) {
             const opts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': getApiKey() } };
             if (body !== undefined) opts.body = JSON.stringify(body);
             let res = await fetch(url, opts);
             if (res.status === 401) {
-                const key = prompt('Nhập API key để điều khiển thiết bị:');
+                const key = prompt('Nhập API Key để điều khiển thiết bị:');
                 if (key) {
                     try { localStorage.setItem('so_api_key', key); } catch (e) {}
                     opts.headers['X-API-Key'] = key;
@@ -96,47 +437,68 @@
             return res;
         }
         async function rpc(method, params) {
-            await postApi('/api/rpc', {method, params});
+            await postApi('/api/rpc', { method, params });
             sync();
         }
         async function clearAlarms() { await postApi('/api/alarms/clear'); sync(); }
         function toggleFan() { rpc('setFan', !fanState); }
         function toggleLight() { rpc('setLight', !lightState); }
-        function toggleSec() { rpc('setSecurityArmed', !secState); }
+        async function runMobileAi() {
+            const btn = document.getElementById('m-ai-btn');
+            const out = document.getElementById('m-ai-out');
+            btn.disabled = true;
+            btn.textContent = 'Đang chạy...';
+            out.style.display = 'block';
+            out.textContent = 'Đang phân tích...';
+            try {
+                const res = await fetch('/api/ai/insights', { method: 'POST' });
+                const data = await res.json();
+                out.textContent = `[${data.source}]\n${data.summary}`;
+            } catch (e) {
+                out.textContent = 'Không thể kết nối AI.';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'AI Phân tích';
+            }
+        }
 
         async function sync() {
             try {
                 const res = await fetch('/api/telemetry/latest');
                 const d = await res.json();
                 const z2 = d.live.zone2, z1 = d.live.zone1;
-                fanState = z2.fan; lightState = z2.light; secState = z1.security_armed;
+                fanState = z2.fan; lightState = z2.light;
 
-                document.getElementById('m-sync').innerText = 'Live • ' + z2.updated_at;
-                document.getElementById('m-temp').innerText = z2.temperature.toFixed(1) + '°C';
-                document.getElementById('m-hum').innerText = z2.humidity.toFixed(0) + '%';
-                document.getElementById('m-ldr').innerText = z2.light_level;
-                document.getElementById('m-pir').innerText = z1.occupied ? '🚨 OCCUPIED' : '✅ VACANT';
-                document.getElementById('m-badge').innerText = z1.last_employee;
+                if (d.analytics) {
+                    document.getElementById('m-comfort').textContent = `Tiện nghi: ${d.analytics.comfort_score}/100 (${d.analytics.comfort_label}) · ${d.analytics.power_watts}W`;
+                }
+
+                document.getElementById('m-sync').textContent = 'Trực tuyến • ' + (z2.updated_at === 'Waiting...' ? 'Đang chờ' : z2.updated_at);
+                document.getElementById('m-temp').textContent = z2.temperature.toFixed(1) + '°C';
+                document.getElementById('m-hum').textContent = z2.humidity.toFixed(0) + '%';
+                document.getElementById('m-ldr').textContent = z2.light_level;
+
+                const pirEl = document.getElementById('m-pir');
+                pirEl.textContent = z1.occupied ? 'Có người' : 'Phòng trống';
+                pirEl.className = 'k-val ' + (z1.occupied ? 'is-warm' : 'is-ok');
+                document.getElementById('m-door').textContent = 'Cửa: ' + (z1.door === 'UNLOCKED' ? 'Đang mở' : 'Đã khóa');
+                document.getElementById('m-badge').textContent = z1.last_employee && z1.last_employee !== 'None' ? z1.last_employee : 'Chưa có';
 
                 const af = z2.auto_fan !== undefined ? z2.auto_fan : z2.auto_mode;
                 const al = z2.auto_light !== undefined ? z2.auto_light : z2.auto_mode;
-                document.getElementById('m-fan-txt').innerText = (fanState ? '🟢 ON' : '⚪ OFF') + (af ? ' [AUTO]' : ' [MANUAL]');
-                document.getElementById('m-light-txt').innerText = (lightState ? '🟡 ON' : '⚪ OFF') + (al ? ' [AUTO]' : ' [MANUAL]');
-
-                const secBtn = document.getElementById('btn-sec');
-                secBtn.innerText = secState ? '🛡️ After-Hours Alarm: ARMED (Tap to Disarm)' : '🔓 After-Hours Alarm: DISARMED (Tap to Arm)';
-                secBtn.className = secState ? 'w-full py-3 rounded-2xl border border-rose-500 bg-rose-950 text-rose-300 font-bold text-sm' : 'w-full py-3 rounded-2xl border border-slate-700 bg-slate-900 font-bold text-sm';
+                document.getElementById('m-fan-txt').textContent = (fanState ? 'Bật' : 'Tắt') + (af ? ' · AUTO' : ' · Thủ công');
+                document.getElementById('m-light-txt').textContent = (lightState ? 'Bật' : 'Tắt') + (al ? ' · AUTO' : ' · Thủ công');
 
                 const alBanner = document.getElementById('m-alarm');
                 if (d.alarms && d.alarms.length > 0) {
-                    alBanner.classList.remove('hidden');
-                    document.getElementById('m-alarm-txt').innerText = d.alarms[0].message;
+                    alBanner.classList.add('is-visible');
+                    document.getElementById('m-alarm-txt').textContent = d.alarms[0].message;
                 } else {
-                    alBanner.classList.add('hidden');
+                    alBanner.classList.remove('is-visible');
                 }
             } catch (e) {}
         }
-        setInterval(sync, 500);
+        setInterval(sync, 1000);
         sync();
     </script>
 </body>

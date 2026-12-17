@@ -37,6 +37,7 @@ const int   mqtt_port   = MQTT_USE_TLS ? 8883 : 1883;
 const char* mqtt_user   = "";
 const char* mqtt_pass   = "";
 const char* topic_telemetry = MQTT_TOPIC_PREFIX "/v1/devices/me/telemetry";
+const char* topic_rpc       = MQTT_TOPIC_PREFIX "/v1/devices/me/rpc/request/+";
 
 MFRC522 mfrc522(PIN_SS, PIN_RST);
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
@@ -174,6 +175,27 @@ void handleCardSwipe(String uid) {
   }
 }
 
+void handleRemoteUnlock() {
+  Serial.println("\n[RPC] Remote Unlock received from Cloud/App!");
+  showSwipeScreen("REMOTE", "Remote Admin/App", true);
+  writeServo(90);
+  tone(PIN_BUZZER, 1500, 200);
+  isDoorUnlocked = true;
+  unlockTimestamp = millis();
+}
+
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  StaticJsonDocument<200> doc;
+  if (deserializeJson(doc, payload, length)) return;
+  if (doc.containsKey("method")) {
+    String method = doc["method"].as<String>();
+    bool param = doc["params"].as<bool>();
+    if (method == "unlockDoor" && param) {
+      handleRemoteUnlock();
+    }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(300); 
@@ -208,6 +230,7 @@ void setup() {
 #endif
   client.setBufferSize(512);
   client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(mqttCallback);
   Serial.println(">>> ZONE 1 READY (Type 'tap', 'tap2', or 'hack' in Serial Monitor) <<<");
 }
 
@@ -221,6 +244,7 @@ void loop() {
           : client.connect(id.c_str());
       if (connected) {
         Serial.println("[MQTT] Zone 1 Connected!");
+        client.subscribe(topic_rpc);
         publishPirState(digitalRead(PIN_PIR));
       } else {
         Serial.printf("[MQTT] Zone 1 Connect failed, rc=%d\n", client.state());
@@ -256,6 +280,15 @@ void loop() {
     writeServo(0);
     isDoorUnlocked = false;
     showStandbyScreen();
+    if (client.connected()) {
+      StaticJsonDocument<150> doc;
+      doc["node"] = "zone1_entrance";
+      doc["door"] = "LOCKED";
+      doc["occupied"] = (digitalRead(PIN_PIR) == HIGH);
+      char buf[150];
+      serializeJson(doc, buf);
+      client.publish(topic_telemetry, buf);
+    }
     Serial.println("[DOOR] Relocked & OLED reset to standby.");
   }
 
