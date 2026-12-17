@@ -33,6 +33,30 @@ jobs:
             flutter create --platforms=android --project-name=smart_office_mobile .
             rm -f test/widget_test.dart analysis_options.yaml
           fi
+          # Work around Android Lint crash in :firebase_core:lintVitalAnalyzeRelease on AGP/Flutter 3.50+
+          if [ -f "android/build.gradle.kts" ]; then
+            cat << 'EOF' >> android/build.gradle.kts
+
+          subprojects {
+              tasks.configureEach {
+                  if (name.contains("lintVital", ignoreCase = true)) {
+                      enabled = false
+                  }
+              }
+          }
+          EOF
+          elif [ -f "android/build.gradle" ]; then
+            cat << 'EOF' >> android/build.gradle
+
+          subprojects {
+              tasks.configureEach { task ->
+                  if (task.name.toLowerCase().contains("lintvital")) {
+                      task.enabled = false
+                  }
+              }
+          }
+          EOF
+          fi
 
       - name: Install dependencies & analyze
         working-directory: mobile_app
