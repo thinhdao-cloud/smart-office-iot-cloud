@@ -94,6 +94,34 @@ class TestBackendServerApi(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn("Log_ID,Timestamp,RFID_UID,Employee_Name,Access_Status,Door_Lock_State", res.text)
 
+    def test_remote_unlock_door_and_eco_mode_and_ai_insights(self):
+        with patch.object(self.server.mqtt_client, "publish") as mock_pub:
+            res_unlock = self.client.post(
+                "/api/rpc",
+                headers={"X-API-Key": "ci-test-secret"},
+                json={"method": "unlockDoor", "params": True},
+            )
+            self.assertEqual(res_unlock.status_code, 200)
+            self.assertEqual(res_unlock.json()["status"], "door_unlock_sent")
+            mock_pub.assert_called_once()
+            _, kwargs = mock_pub.call_args
+            self.assertFalse(kwargs.get("retain", False))
+
+        res_eco = self.client.post(
+            "/api/rpc",
+            headers={"X-API-Key": "ci-test-secret"},
+            json={"method": "setEcoMode", "params": True},
+        )
+        self.assertEqual(res_eco.status_code, 200)
+        self.assertTrue(res_eco.json()["enabled"])
+
+        res_ai = self.client.post("/api/ai/insights")
+        self.assertEqual(res_ai.status_code, 200)
+        body = res_ai.json()
+        self.assertIn("summary", body)
+        self.assertIn("analytics", body)
+        self.assertIn("comfort_score", body["analytics"])
+
 
 if __name__ == "__main__":
     unittest.main()
