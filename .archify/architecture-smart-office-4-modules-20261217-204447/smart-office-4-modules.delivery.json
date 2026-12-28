@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "e3fb20b5-876d-4925-b0d7-96427c50d629",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "D:\\smart-office-iot-cloud\\.archify\\architecture-smart-office-4-modules-20261217-204447\\candidate.json",
+  "output": "D:\\smart-office-iot-cloud\\.archify\\architecture-smart-office-4-modules-20261217-204447\\smart-office-4-modules.html",
+  "specification": {
+    "sha256": "5ac72760d3d7230e22a73a6cf2601985e5a95d67b395f41fb5f92afb49404cfd",
+    "bytes": 8257
+  },
+  "artifact": {
+    "sha256": "b35ede770896c5dcb460b4fd9fb1bf81b2f2dbc7c2675aab12d5a06d4842e015",
+    "bytes": 858576
+  }
+}
