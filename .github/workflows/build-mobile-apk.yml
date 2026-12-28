@@ -33,6 +33,28 @@ jobs:
             flutter create --platforms=android --project-name=smart_office_mobile .
             rm -f test/widget_test.dart analysis_options.yaml
           fi
+          # Ensure Release APK has INTERNET + ACCESS_NETWORK_STATE permissions and cleartext LAN support
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            python3 - "$MANIFEST" << 'PYEOF'
+          import sys
+          from pathlib import Path
+
+          p = Path(sys.argv[1])
+          txt = p.read_text(encoding="utf-8")
+          perms = [
+              '    <uses-permission android:name="android.permission.INTERNET"/>',
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>',
+          ]
+          missing = [perm for perm in perms if perm.strip() not in txt]
+          if missing and "<application" in txt:
+              txt = txt.replace("<application", "\n".join(missing) + "\n    <application", 1)
+          if 'android:usesCleartextTraffic' not in txt and "<application" in txt:
+              txt = txt.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+          p.write_text(txt, encoding="utf-8")
+          print("Patched AndroidManifest.xml with INTERNET permissions.")
+          PYEOF
+          fi
           # Work around Android Lint crash in :firebase_core:lintVitalAnalyzeRelease on AGP/Flutter 3.50+
           if [ -f "android/build.gradle.kts" ]; then
             cat << 'EOF' >> android/build.gradle.kts
@@ -64,9 +86,9 @@ jobs:
           flutter pub get
           flutter analyze --no-fatal-infos
 
-      - name: Build release APK
+      - name: Build release APK (android-arm64)
         working-directory: mobile_app
-        run: flutter build apk --release
+        run: flutter build apk --release --target-platform android-arm64
 
       - name: Upload SmartOffice_Android.apk artifact
         uses: actions/upload-artifact@v4

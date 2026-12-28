@@ -121,6 +121,34 @@ class TestBackendServerApi(unittest.TestCase):
         self.assertIn("summary", body)
         self.assertIn("analytics", body)
         self.assertIn("comfort_score", body["analytics"])
+        self.assertIn("forecast", body["analytics"])
+
+    def test_ai_copilot_chat_and_shift_report(self):
+        # Query without actions works without API key
+        res_query = self.client.post("/api/ai/chat", json={"message": "Hôm nay ai đã vào văn phòng?"})
+        self.assertEqual(res_query.status_code, 200)
+        self.assertEqual(res_query.json()["executed_actions"], [])
+
+        # Action command requires valid API key when API_KEY is set
+        res_unauth = self.client.post("/api/ai/chat", json={"message": "Bật quạt và tắt đèn"})
+        self.assertEqual(res_unauth.status_code, 401)
+
+        with patch.object(self.server.mqtt_client, "publish") as mock_pub:
+            res_ok = self.client.post(
+                "/api/ai/chat",
+                headers={"X-API-Key": "ci-test-secret"},
+                json={"message": "Chuẩn bị phòng họp"},
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            data = res_ok.json()
+            self.assertEqual(len(data["executed_actions"]), 3)
+            self.assertTrue(mock_pub.called)
+
+        res_rep = self.client.post("/api/ai/report")
+        self.assertEqual(res_rep.status_code, 200)
+        rep = res_rep.json()
+        self.assertIn("report_text", rep)
+        self.assertIn("metrics", rep)
 
 
 if __name__ == "__main__":
