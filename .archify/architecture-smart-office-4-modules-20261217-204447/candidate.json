@@ -1,0 +1,209 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Kiến trúc 4 Module — Smart Office IoT (Mini-ThingsBoard)",
+    "output": ".archify/architecture-smart-office-4-modules-20261217-204447/smart-office-4-modules.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/thinhdao-cloud/smart-office-iot-cloud.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "5f0184ed15a4e9bb92267d739ef31950c27b1847"
+    },
+    "views": [
+      {
+        "id": "telemetry-flow",
+        "label": "Luồng Telemetry",
+        "focus": ["zone1", "zone2", "broker", "server", "db"],
+        "note": "ESP32-S3 gửi dữ liệu cảm biến qua MQTT về Server và lưu vào SQLite/Postgres."
+      },
+      {
+        "id": "rpc-control",
+        "label": "Luồng Điều khiển RPC",
+        "focus": ["web", "desktop", "mobile", "server", "broker", "zone2"],
+        "note": "Client gửi lệnh REST /api/rpc (kèm X-API-Key) → Server publish MQTT QoS 1 → Zone 2 bật/tắt quạt & đèn."
+      },
+      {
+        "id": "alarm-flow",
+        "label": "Luồng Cảnh báo",
+        "focus": ["zone1", "zone2", "broker", "server", "alerts", "mobile", "desktop"],
+        "note": "Rule Engine phát hiện quá nhiệt >35°C, quẹt sai thẻ hoặc xâm nhập PIR → bắn FCM/Telegram & còi Desktop."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "zone1",
+      "type": "external",
+      "label": "Zone 1: Cửa & Phòng họp",
+      "sublabel": "RFID · OLED · PIR · Servo",
+      "tag": "ESP32-S3 Wokwi",
+      "pos": [40, 120],
+      "size": [195, 68],
+      "sources": [
+        { "path": "firmware/room1-door/Wokwi/sketch.ino", "line": 28, "end_line": 48, "label": "MQTT config & TLS" },
+        { "path": "firmware/room1-door/Wokwi/sketch.ino", "line": 177, "end_line": 235, "label": "RFID/PIR publish" }
+      ]
+    },
+    {
+      "id": "zone2",
+      "type": "external",
+      "label": "Zone 2: Phòng làm việc",
+      "sublabel": "DHT22 · LDR · Quạt · Đèn",
+      "tag": "Auto / Manual",
+      "pos": [40, 290],
+      "size": [195, 68],
+      "sources": [
+        { "path": "firmware/room2-office/Wokwi/sketch.ino", "line": 10, "end_line": 28, "label": "MQTT config & TLS" },
+        { "path": "firmware/room2-office/Wokwi/sketch.ino", "line": 100, "end_line": 144, "label": "Telemetry & RPC" }
+      ]
+    },
+    {
+      "id": "broker",
+      "type": "messagebus",
+      "label": "MQTT Broker",
+      "sublabel": "HiveMQ :1883 / TLS :8883",
+      "tag": "Pub / Sub",
+      "pos": [400, 205],
+      "size": [190, 72],
+      "sources": [
+        { "path": "backend/server.py", "line": 22, "end_line": 29, "label": "Broker & topics" },
+        { "path": "backend/server.py", "line": 343, "end_line": 357, "label": "TLS/Auth setup" }
+      ]
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "Cơ sở dữ liệu",
+      "sublabel": "SQLite / Postgres (DAO)",
+      "tag": "Telemetry · Logs",
+      "pos": [755, 45],
+      "size": [205, 64],
+      "sources": [
+        { "path": "backend/server.py", "line": 34, "end_line": 37, "label": "DATABASE_URL" },
+        { "path": "backend/server.py", "line": 137, "end_line": 185, "label": "Schema & DAO" }
+      ]
+    },
+    {
+      "id": "server",
+      "type": "backend",
+      "label": "Mini-ThingsBoard Server",
+      "sublabel": "FastAPI · Rule Engine · REST",
+      "tag": "Render Cloud",
+      "pos": [755, 205],
+      "size": [205, 72],
+      "sources": [
+        { "path": "backend/server.py", "line": 244, "end_line": 280, "label": "Rule Engine" },
+        { "path": "backend/server.py", "line": 366, "end_line": 440, "label": "REST API & Health" }
+      ]
+    },
+    {
+      "id": "alerts",
+      "type": "cloud",
+      "label": "Kênh cảnh báo ngoài",
+      "sublabel": "FCM Push · Telegram Bot",
+      "tag": "Async Alert",
+      "pos": [755, 365],
+      "size": [205, 64],
+      "sources": [
+        { "path": "backend/server.py", "line": 61, "end_line": 78, "label": "Telegram & FCM init" },
+        { "path": "backend/server.py", "line": 206, "end_line": 244, "label": "Push dispatch" }
+      ]
+    },
+    {
+      "id": "web",
+      "type": "frontend",
+      "label": "Web Dashboard & PWA",
+      "sublabel": "Admin (/) · Mobile (/mobile)",
+      "tag": "Chart.js · CSV",
+      "pos": [1130, 65],
+      "size": [200, 64],
+      "sources": [
+        { "path": "web/index.html", "line": 171, "end_line": 205, "label": "Web REST & API Key" },
+        { "path": "web/web_mobile.html", "line": 82, "end_line": 112, "label": "Mobile PWA" }
+      ]
+    },
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "label": "Desktop App",
+      "sublabel": "Tkinter · Toast · Còi WAV",
+      "tag": "X-API-Key",
+      "pos": [1130, 209],
+      "size": [200, 64],
+      "sources": [
+        { "path": "desktop/desktop_app.py", "line": 43, "end_line": 115, "label": "REST Client & Auth" }
+      ]
+    },
+    {
+      "id": "mobile",
+      "type": "frontend",
+      "label": "Mobile App",
+      "sublabel": "Flutter Android (.apk)",
+      "tag": "FCM Lockscreen",
+      "pos": [1130, 365],
+      "size": [200, 64],
+      "sources": [
+        { "path": "mobile_app/lib/main.dart", "line": 17, "end_line": 26, "label": "FCM topic subscribe" },
+        { "path": "mobile_app/lib/main.dart", "line": 120, "end_line": 172, "label": "REST polling & RPC" }
+      ]
+    }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "1. Firmware (Wokwi ESP32-S3)", "wraps": ["zone1", "zone2"] },
+    { "kind": "region", "label": "3. Server & Lưu trữ (Render)", "wraps": ["server", "db"] },
+    { "kind": "region", "label": "4. Ứng dụng Client (Apps)", "wraps": ["web", "desktop", "mobile"] }
+  ],
+  "connections": [
+    { "id": "z1-to-broker", "from": "zone1", "to": "broker", "label": "Telemetry (RFID/PIR)" },
+    { "id": "z2-to-broker", "from": "zone2", "to": "broker", "label": "Telemetry (DHT/LDR)" },
+    { "id": "broker-to-z2", "from": "broker", "to": "zone2", "label": "RPC (Quạt/Đèn)", "variant": "emphasis" },
+    { "id": "broker-to-server", "from": "broker", "to": "server", "label": "Sub telemetry" },
+    { "id": "server-to-broker", "from": "server", "to": "broker", "label": "Pub RPC (QoS 1)", "variant": "emphasis" },
+    { "id": "server-to-db", "from": "server", "to": "db", "label": "Ghi / Đọc SQL" },
+    { "id": "server-to-alerts", "from": "server", "to": "alerts", "label": "Trigger Alarm", "variant": "dashed" },
+    { "id": "server-to-web", "from": "server", "to": "web", "label": "REST + X-API-Key", "variant": "security" },
+    { "id": "server-to-desktop", "from": "server", "to": "desktop", "label": "REST + X-API-Key", "variant": "security" },
+    { "id": "server-to-mobile", "from": "server", "to": "mobile", "label": "REST /api/*" },
+    { "id": "alerts-to-mobile", "from": "alerts", "to": "mobile", "label": "FCM Push Alarm", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "1. Firmware (Wokwi)",
+      "items": [
+        "Zone 1: RFID MFRC522, OLED SSD1306, PIR, Servo, Buzzer",
+        "Zone 2: DHT22, LDR, auto quạt (>28°C) & đèn (>2000) độc lập",
+        "Hỗ trợ sẵn WiFiClientSecure TLS :8883 (MQTT_USE_TLS)"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "2. MQTT Broker",
+      "items": [
+        "Live hiện tại: broker.hivemq.com:1883 (chưa bật TLS)",
+        "Topic telemetry: <prefix>/v1/devices/me/telemetry",
+        "Topic RPC: <prefix>/v1/devices/me/rpc/request/+"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "3. Server (Render)",
+      "items": [
+        "FastAPI + Paho-MQTT + Rule Engine (>35°C, thẻ sai, PIR)",
+        "Lưu SQLite mặc định hoặc Postgres bền vững (DATABASE_URL)",
+        "Xuất CSV điểm danh, /api/health + Keep-Alive 10 phút/lần"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "4. Apps (Web / Desktop / Mobile)",
+      "items": [
+        "Web Admin (/) & PWA (/mobile) gửi X-API-Key khi điều khiển",
+        "Desktop Tkinter có Settings, Windows Toast & còi WAV",
+        "Mobile Flutter nhận push FCM topic smart_office_alarms"
+      ]
+    }
+  ]
+}
