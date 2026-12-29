@@ -2,14 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'firebase_options.dart';
+
+String _fcmBootError = '';
 
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
-    await Firebase.initializeApp();
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
   } catch (_) {}
 }
 
@@ -17,13 +23,15 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (!kIsWeb) {
     try {
-      await Firebase.initializeApp();
-      FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-      final messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(alert: true, badge: true, sound: true);
-      await messaging.subscribeToTopic('smart_office_alarms');
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+      FirebaseMessaging.onBackgroundMessage(
+        _firebaseMessagingBackgroundHandler,
+      );
     } catch (e) {
-      debugPrint('Firebase init skipped: $e');
+      _fcmBootError = e.toString();
+      debugPrint('Firebase init error: $e');
     }
   }
 
@@ -170,10 +178,14 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
   String forecastText = 'Đang đo';
 
   bool aiLoading = false;
-  final List<Map<String, dynamic>> aiMessages = [];
+  String? aiSource;
+  String? aiSummary;
+  List<String> aiExecuted = [];
   final TextEditingController _aiInputCtrl = TextEditingController();
 
   List<dynamic> activeAlarms = [];
+  int? _lastAlarmId;
+  String fcmStatus = 'Đang khởi tạo...';
   Timer? _timer;
 
   ApplePalette get p => widget.palette;
@@ -181,11 +193,40 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    _initFcm();
     _fetchTelemetry();
     _timer = Timer.periodic(
       const Duration(seconds: 3),
       (_) => _fetchTelemetry(),
     );
+  }
+
+  Future<void> _initFcm() async {
+    if (kIsWeb) {
+      setState(() => fcmStatus = 'Web preview (FCM tắt)');
+      return;
+    }
+    if (_fcmBootError.isNotEmpty) {
+      setState(() => fcmStatus = 'Lỗi init: $_fcmBootError');
+      return;
+    }
+    try {
+      final messaging = FirebaseMessaging.instance;
+      final settings = await messaging.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      await messaging.subscribeToTopic('smart_office_alarms');
+      if (!mounted) return;
+      setState(() {
+        fcmStatus =
+            'OK (${settings.authorizationStatus.name}) · smart_office_alarms';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => fcmStatus = 'Lỗi FCM: $e');
+    }
   }
 
   @override
@@ -254,6 +295,17 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           }
           activeAlarms = alarms;
         });
+        if (alarms.isNotEmpty) {
+          final top = alarms.first as Map<String, dynamic>;
+          final currentId = (top['id'] as num?)?.toInt();
+          if (currentId != null && currentId != _lastAlarmId) {
+            _lastAlarmId = currentId;
+            HapticFeedback.heavyImpact();
+            SystemSound.play(SystemSoundType.alert);
+          }
+        } else {
+          _lastAlarmId = null;
+        }
       } else {
         _consecutiveFailures++;
         if (_consecutiveFailures >= 3 && mounted) {
@@ -299,6 +351,7 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
         Uri.parse('$serverUrl/api/alarms/clear'),
         headers: _headers(),
       );
+      _lastAlarmId = null;
       await _fetchTelemetry();
     } catch (_) {}
   }
@@ -307,39 +360,25 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
     final msg = (preset ?? _aiInputCtrl.text).trim();
     if (msg.isEmpty) return;
     if (preset == null) _aiInputCtrl.clear();
-
-    final historyPayload = aiMessages
-        .where((m) => m['pending'] != true)
-        .map((m) => {'role': m['role'], 'text': m['text']})
-        .toList();
-    final recentHistory = historyPayload.length > 6
-        ? historyPayload.sublist(historyPayload.length - 6)
-        : historyPayload;
-
     setState(() {
       aiLoading = true;
-      aiMessages.add({'role': 'user', 'meta': 'Bạn', 'text': msg, 'actions': <String>[]});
-      aiMessages.add({'role': 'assistant', 'meta': 'AI Copilot', 'text': 'Đang xử lý...', 'actions': <String>[], 'pending': true});
+      aiExecuted = [];
+      aiSummary = 'AI đang xử lý: "$msg"...';
     });
-
-    final pendingIndex = aiMessages.length - 1;
     try {
       final res = await http
           .post(
             Uri.parse('$serverUrl/api/ai/chat'),
             headers: _headers(jsonBody: true),
-            body: jsonEncode({'message': msg, 'history': recentHistory}),
+            body: jsonEncode({'message': msg}),
           )
           .timeout(const Duration(seconds: 12));
       if (!mounted) return;
       if (res.statusCode == 401) {
         setState(() {
-          aiMessages[pendingIndex] = {
-            'role': 'assistant',
-            'meta': 'Yêu cầu xác thực',
-            'text': 'Cần nhập API Key đúng trong mục Cài đặt để AI điều khiển thiết bị.',
-            'actions': <String>[],
-          };
+          aiSource = 'Yêu cầu xác thực';
+          aiSummary =
+              'Cần nhập API Key đúng trong mục Cài đặt để AI điều khiển thiết bị.';
         });
         return;
       }
@@ -349,35 +388,24 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
             .map((e) => e.toString())
             .toList();
         setState(() {
-          aiMessages[pendingIndex] = {
-            'role': 'assistant',
-            'meta': (data['source'] ?? 'Smart Office AI').toString(),
-            'text': (data['reply'] ?? 'Đã xử lý xong.').toString(),
-            'actions': acts,
-          };
+          aiSource = (data['source'] ?? 'Smart Office AI').toString();
+          aiSummary = (data['reply'] ?? 'Đã xử lý xong.').toString();
+          aiExecuted = acts;
         });
         if (acts.isNotEmpty) await _fetchTelemetry();
       } else {
         setState(() {
-          aiMessages[pendingIndex] = {
-            'role': 'assistant',
-            'meta': 'HTTP ${res.statusCode}',
-            'text': res.statusCode == 404
-                ? 'Server chưa có API /api/ai/chat (cần merge lên main hoặc đổi URL sang http://localhost:8000).'
-                : 'Lỗi máy chủ (HTTP ${res.statusCode}).',
-            'actions': <String>[],
-          };
+          aiSource = 'HTTP ${res.statusCode}';
+          aiSummary = res.statusCode == 404
+              ? 'Server hiện tại chưa có API /api/ai/chat (cần merge lên main cho Render hoặc đổi URL sang http://localhost:8000).'
+              : 'Lỗi máy chủ (HTTP ${res.statusCode}).';
         });
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        aiMessages[pendingIndex] = {
-          'role': 'assistant',
-          'meta': 'Lỗi kết nối',
-          'text': 'Không thể kết nối AI Copilot: $e',
-          'actions': <String>[],
-        };
+        aiSource = 'Lỗi';
+        aiSummary = 'Không thể kết nối AI Copilot: $e';
       });
     } finally {
       if (mounted) setState(() => aiLoading = false);
@@ -423,6 +451,14 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
                   labelStyle: TextStyle(color: p.muted),
                 ),
               ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Push FCM: $fcmStatus',
+                  style: TextStyle(fontSize: 11, color: p.muted),
+                ),
+              ),
               if (healthResult.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Align(
@@ -462,7 +498,8 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
               ),
               onPressed: () {
                 setState(() {
-                  serverUrl = urlCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
+                  serverUrl =
+                      urlCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
                   apiKey = keyCtrl.text.trim();
                 });
                 Navigator.pop(ctx);
@@ -522,7 +559,9 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           IconButton(
             tooltip: widget.isDark ? 'Chế độ sáng' : 'Chế độ tối',
             icon: Icon(
-              widget.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+              widget.isDark
+                  ? Icons.light_mode_outlined
+                  : Icons.dark_mode_outlined,
               color: p.ink,
               size: 20,
             ),
@@ -597,7 +636,8 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             ),
             onPressed: _clearAlarms,
-            child: const Text('Xóa', style: TextStyle(color: Colors.white, fontSize: 12)),
+            child: const Text('Xóa',
+                style: TextStyle(color: Colors.white, fontSize: 12)),
           ),
         ],
       ),
@@ -727,10 +767,13 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
                   foregroundColor: p.primary,
                   side: BorderSide(color: p.primary),
                   shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 ),
                 onPressed: () => _sendRpc('setAutoMode', true),
-                child: const Text('Tự động tất cả', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                child: const Text('Tự động tất cả',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
               ),
             ],
           ),
@@ -773,7 +816,8 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           const SizedBox(height: 12),
           _actuatorCard(
             title: 'Quạt điều hòa (GPIO 7)',
-            statusText: '${fan ? 'Đang bật' : 'Đang tắt'} · ${autoFan ? 'AUTO' : 'THỦ CÔNG'}',
+            statusText:
+                '${fan ? 'Đang bật' : 'Đang tắt'} · ${autoFan ? 'AUTO' : 'THỦ CÔNG'}',
             statusColor: fan ? p.primary : p.muted,
             activeIndex: autoFan ? 2 : (fan ? 0 : 1),
             onOn: () => _sendRpc('setFan', true),
@@ -783,7 +827,8 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           const SizedBox(height: 10),
           _actuatorCard(
             title: 'Đèn văn phòng (GPIO 6)',
-            statusText: '${light ? 'Đang bật' : 'Đang tắt'} · ${autoLight ? 'AUTO' : 'THỦ CÔNG'}',
+            statusText:
+                '${light ? 'Đang bật' : 'Đang tắt'} · ${autoLight ? 'AUTO' : 'THỦ CÔNG'}',
             statusColor: light ? p.warm : p.muted,
             activeIndex: autoLight ? 2 : (light ? 0 : 1),
             onOn: () => _sendRpc('setLight', true),
@@ -806,121 +851,25 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'AI COPILOT & DỰ BÁO NHIỆT ĐỘ',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: p.primary,
-                ),
-              ),
-              if (aiMessages.isNotEmpty)
-                GestureDetector(
-                  onTap: () => setState(() => aiMessages.clear()),
-                  child: Text('Xóa lịch sử', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.muted)),
-                ),
-            ],
+          Text(
+            'AI COPILOT & DỰ BÁO NHIỆT ĐỘ',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: p.primary,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
             'Tiện nghi: $comfortScore/100 ($comfortLabel) · Dự báo 5p: $forecastText',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.ink),
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: p.ink),
           ),
           Text(
             'Công suất: ${powerWatts}W · Eco: ${ecoEnabled ? 'Bật ($ecoSaved lần)' : 'Đang tắt'}',
             style: TextStyle(fontSize: 12, color: p.muted),
           ),
           const SizedBox(height: 10),
-          if (aiMessages.isNotEmpty) ...[
-            Container(
-              width: double.infinity,
-              constraints: const BoxConstraints(maxHeight: 240),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: p.card,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.border),
-              ),
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: aiMessages.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (_, idx) {
-                  final m = aiMessages[idx];
-                  final isUser = m['role'] == 'user';
-                  final acts = (m['actions'] as List<dynamic>? ?? []).cast<String>();
-                  return Align(
-                    alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: isUser ? p.primary : p.surface,
-                        borderRadius: BorderRadius.circular(14),
-                        border: isUser ? null : Border.all(color: p.border),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            (m['meta'] ?? '').toString(),
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                              color: isUser ? Colors.white70 : p.primary,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            (m['text'] ?? '').toString(),
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.4,
-                              color: isUser ? Colors.white : p.body,
-                            ),
-                          ),
-                          if (acts.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 4,
-                              runSpacing: 4,
-                              children: acts
-                                  .map((a) => Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: p.ok.withValues(alpha: 0.14),
-                                          borderRadius: BorderRadius.circular(999),
-                                        ),
-                                        child: Text(
-                                          '✓ $a',
-                                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: p.ok),
-                                        ),
-                                      ))
-                                  .toList(),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _aiChip('Chuẩn bị phòng họp', 'Chuẩn bị phòng họp'),
-              _aiChip('Mở cửa đón khách', 'Có khách đến, mở cửa giúp tôi'),
-              _aiChip('Rời phòng', 'Rời văn phòng, tiết kiệm điện'),
-              _aiChip('Dự báo nhiệt', 'Dự báo nhiệt độ hiện tại thế nào?'),
-            ],
-          ),
-          const SizedBox(height: 8),
           Row(
             children: [
               Expanded(
@@ -929,12 +878,14 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
                   style: TextStyle(color: p.ink, fontSize: 13),
                   onSubmitted: (_) => _sendAiChat(),
                   decoration: InputDecoration(
-                    hintText: 'Ra lệnh: "Bật quạt", "Mở cửa", "Chuẩn bị họp"...',
+                    hintText:
+                        'Ra lệnh: "Bật quạt", "Mở cửa", "Chuẩn bị họp"...',
                     hintStyle: TextStyle(color: p.muted, fontSize: 12),
                     filled: true,
                     fillColor: p.card,
                     isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(999),
                       borderSide: BorderSide(color: p.border),
@@ -951,16 +902,85 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
                 style: FilledButton.styleFrom(
                   backgroundColor: p.primary,
                   shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 ),
                 onPressed: aiLoading ? null : () => _sendAiChat(),
                 child: Text(
                   aiLoading ? '...' : 'Gửi',
-                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600),
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _aiChip('Chuẩn bị phòng họp', 'Chuẩn bị phòng họp'),
+              _aiChip('Mở cửa đón khách', 'Có khách đến, mở cửa giúp tôi'),
+              _aiChip('Rời phòng', 'Rời văn phòng, tiết kiệm điện'),
+              _aiChip('Dự báo nhiệt', 'Dự báo nhiệt độ hiện tại thế nào?'),
+            ],
+          ),
+          if (aiSummary != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: p.card,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: p.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (aiSource != null)
+                    Text(
+                      aiSource!,
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: p.primary),
+                    ),
+                  if (aiExecuted.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: aiExecuted
+                          .map((a) => Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: p.ok.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '✓ $a',
+                                  style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: p.ok),
+                                ),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    aiSummary!,
+                    style: TextStyle(fontSize: 13, height: 1.45, color: p.body),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -976,7 +996,9 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           borderRadius: BorderRadius.circular(999),
           border: Border.all(color: p.border),
         ),
-        child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: p.body)),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w500, color: p.body)),
       ),
     );
   }
@@ -996,16 +1018,19 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
         border: Border.all(color: p.border),
       ),
       child: Column(
-        crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+        crossAxisAlignment:
+            centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
         children: [
           Text(
             label,
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: p.muted),
+            style: TextStyle(
+                fontSize: 10, fontWeight: FontWeight.w600, color: p.muted),
           ),
           const SizedBox(height: 4),
           Text(
             value,
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: valueColor),
+            style: TextStyle(
+                fontSize: 18, fontWeight: FontWeight.w600, color: valueColor),
           ),
           if (footnote != null) ...[
             const SizedBox(height: 2),
@@ -1043,8 +1068,14 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink)),
-              Text(statusText, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: statusColor)),
+              Text(title,
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w600, color: p.ink)),
+              Text(statusText,
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: statusColor)),
             ],
           ),
           const SizedBox(height: 10),
