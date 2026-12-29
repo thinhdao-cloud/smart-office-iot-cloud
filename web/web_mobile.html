@@ -335,17 +335,25 @@
             </button>
         </section>
 
-        <!-- SMART AI & ECO -->
+        <!-- SMART AI COPILOT -->
         <section class="zone-block">
             <div class="card">
                 <div class="row-between" style="margin-bottom:8px">
                     <div>
-                        <p class="k-label">Trợ lý AI &amp; Eco Liên Phòng</p>
-                        <p id="m-comfort" class="k-sub" style="margin:0">Tiện nghi: --/100 · Công suất: -- W</p>
+                        <p class="k-label">AI Copilot &amp; Dự báo 5 phút</p>
+                        <p id="m-comfort" class="k-sub" style="margin:0">Tiện nghi: --/100 · Dự báo: --</p>
                     </div>
-                    <button type="button" id="m-ai-btn" onclick="runMobileAi()" class="btn-pill btn-primary">AI Phân tích</button>
                 </div>
-                <p id="m-ai-out" class="k-sub" style="white-space:pre-line;display:none;margin-top:8px"></p>
+                <form style="display:flex;gap:6px;margin-top:6px" onsubmit="event.preventDefault(); sendMobileAi();">
+                    <input id="m-ai-input" type="text" placeholder="Ra lệnh: 'Bật quạt', 'Mở cửa', 'Chuẩn bị họp'..." style="flex:1;min-height:38px;border-radius:9999px;border:1px solid var(--hairline);background:var(--bg);color:var(--ink);padding:0 12px;font-size:13px">
+                    <button type="submit" id="m-ai-btn" class="btn-pill btn-primary" style="min-height:38px">Gửi</button>
+                </form>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                    <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Chuẩn bị phòng họp')">Chuẩn bị họp</button>
+                    <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Rời phòng tiết kiệm điện')">Rời phòng</button>
+                    <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Dự báo nhiệt độ')">Dự báo nhiệt</button>
+                </div>
+                <p id="m-ai-out" class="k-sub" style="white-space:pre-line;display:none;margin-top:10px"></p>
             </div>
         </section>
 
@@ -443,22 +451,34 @@
         async function clearAlarms() { await postApi('/api/alarms/clear'); sync(); }
         function toggleFan() { rpc('setFan', !fanState); }
         function toggleLight() { rpc('setLight', !lightState); }
-        async function runMobileAi() {
+        async function sendMobileAi(preset) {
+            const input = document.getElementById('m-ai-input');
+            const msg = (preset !== undefined ? preset : input.value).trim();
+            if (!msg) return;
+            input.value = '';
             const btn = document.getElementById('m-ai-btn');
             const out = document.getElementById('m-ai-out');
             btn.disabled = true;
-            btn.textContent = 'Đang chạy...';
+            btn.textContent = '...';
             out.style.display = 'block';
-            out.textContent = 'Đang phân tích...';
+            out.textContent = 'AI đang xử lý...';
             try {
-                const res = await fetch('/api/ai/insights', { method: 'POST' });
+                const res = await postApi('/api/ai/chat', { message: msg });
+                if (res.status === 401) {
+                    out.textContent = 'Cần nhập API Key để AI điều khiển thiết bị.';
+                    return;
+                }
                 const data = await res.json();
-                out.textContent = `[${data.source}]\n${data.summary}`;
+                const acts = (data.executed_actions && data.executed_actions.length)
+                    ? '\n✓ ' + data.executed_actions.join(' · ')
+                    : '';
+                out.textContent = `[${data.source}]\n${data.reply}${acts}`;
+                if (acts) sync();
             } catch (e) {
-                out.textContent = 'Không thể kết nối AI.';
+                out.textContent = 'Không thể kết nối AI Copilot.';
             } finally {
                 btn.disabled = false;
-                btn.textContent = 'AI Phân tích';
+                btn.textContent = 'Gửi';
             }
         }
 
@@ -470,7 +490,9 @@
                 fanState = z2.fan; lightState = z2.light;
 
                 if (d.analytics) {
-                    document.getElementById('m-comfort').textContent = `Tiện nghi: ${d.analytics.comfort_score}/100 (${d.analytics.comfort_label}) · ${d.analytics.power_watts}W`;
+                    const fc = d.analytics.forecast;
+                    const fcStr = (fc && fc.available) ? ` · 5p: ${fc.predicted_5m}°C` : '';
+                    document.getElementById('m-comfort').textContent = `Tiện nghi: ${d.analytics.comfort_score}/100 · ${d.analytics.power_watts}W${fcStr}`;
                 }
 
                 document.getElementById('m-sync').textContent = 'Trực tuyến • ' + (z2.updated_at === 'Waiting...' ? 'Đang chờ' : z2.updated_at);
@@ -498,7 +520,8 @@
                 }
             } catch (e) {}
         }
-        setInterval(sync, 1000);
+        setInterval(() => { if (!document.hidden) sync(); }, 2500);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
         sync();
     </script>
 </body>

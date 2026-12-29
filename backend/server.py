@@ -1,4 +1,5 @@
 import os
+import sys
 import ssl
 import hmac
 import json
@@ -15,6 +16,16 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 import paho.mqtt.client as mqtt
 import uvicorn
+
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+from ai_copilot import (
+    describe_action,
+    generate_shift_report,
+    handle_ai_chat,
+    predict_thermal_trend,
+)
 
 # =====================================================================
 # 1. CONFIGURATION & TOPICS (Mini-ThingsBoard Core)
@@ -77,7 +88,9 @@ if FIREBASE_SERVICE_ACCOUNT_JSON:
     except Exception as e:
         print(f"⚠️  [FCM] Init failed: {e}")
 
-# Optional Gemini API for AI operational insights (falls back to built-in analytics if unset)
+# Optional LLM APIs for AI Copilot (priority: DeepSeek -> Gemini -> built-in Vietnamese engine)
+DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat").strip() or "deepseek-chat"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
 
@@ -134,6 +147,7 @@ cross_zone_state = {
 
 rule_cooldowns = {"temp": 0, "pir": 0, "anomaly": 0}
 recent_temp_samples = []
+thermal_trend_samples = []
 
 # =====================================================================
 # 2. DATABASE LAYER (Telemetry, RFID Attendance, & System Alarms)
@@ -345,9 +359,10 @@ def compute_smart_analytics() -> dict:
         "comfort_label": comfort_label,
         "power_watts": power_watts,
         "anomaly": anomaly_text,
+        "forecast": predict_thermal_trend(thermal_trend_samples),
         "eco_saved_events": cross_zone_state["eco_saved_events"],
         "room_occupied": z1["occupied"],
-        "ai_provider": "gemini" if GEMINI_API_KEY else "local-analytics",
+        "ai_provider": "deepseek" if DEEPSEEK_API_KEY else ("gemini" if GEMINI_API_KEY else "local-analytics"),
     }
 
 
@@ -413,9 +428,12 @@ def evaluate_rule_engine(node: str, payload: dict):
     if node == "zone2_workspace":
         temp = float(payload.get("temperature", 0.0))
         recent_temp_samples.append((now, temp))
-        # Keep only samples within last 30 seconds
         while recent_temp_samples and (now - recent_temp_samples[0][0] > 30):
             recent_temp_samples.pop(0)
+
+        thermal_trend_samples.append((now, temp))
+        if len(thermal_trend_samples) > 20:
+            thermal_trend_samples.pop(0)
 
         if len(recent_temp_samples) >= 3:
             delta = recent_temp_samples[-1][1] - recent_temp_samples[0][1]
@@ -542,6 +560,68 @@ class RpcCommand(BaseModel):
     method: str
     params: bool
 
+
+class AiChatRequest(BaseModel):
+    message: str
+
+
+def execute_rpc_action(method: str, params: bool) -> dict:
+    """Shared RPC executor used by both /api/rpc and AI Copilot action execution."""
+    if method == "clearAlarms":
+        with get_db() as c:
+            c.execute("UPDATE system_alarms SET active = 0")
+        return {"status": "cleared"}
+
+    if method == "setSecurityArmed":
+        live_state["zone1"]["security_armed"] = params
+        return {"status": "security_mode_updated", "armed": params}
+
+    if method == "setEcoMode":
+        cross_zone_state["eco_mode_enabled"] = params
+        if not params:
+            cross_zone_state["eco_triggered"] = False
+            cross_zone_state["vacant_since"] = None
+        return {"status": "eco_mode_updated", "enabled": params}
+
+    if method == "unlockDoor":
+        db_ts = db_timestamp()
+        now_str = short_time(db_ts)
+        live_state["zone1"]["door"] = "UNLOCKED"
+        live_state["zone1"]["last_badge"] = "REMOTE"
+        live_state["zone1"]["last_employee"] = EMPLOYEE_DIRECTORY["REMOTE"]
+        live_state["zone1"]["last_access"] = "GRANTED"
+        live_state["zone1"]["updated_at"] = now_str
+        with get_db() as c:
+            c.execute(
+                '''INSERT INTO access_logs (timestamp, badge_id, employee_name, access_status, door_state)
+                   VALUES (?, ?, ?, ?, ?)''',
+                (db_ts, "REMOTE", EMPLOYEE_DIRECTORY["REMOTE"], "GRANTED", "UNLOCKED"),
+            )
+        payload = json.dumps({"method": "unlockDoor", "params": True})
+        # retain=False so ESP32 does not re-unlock on reconnect!
+        mqtt_client.publish(TOPIC_RPC_PUB, payload, qos=1, retain=False)
+        return {"status": "door_unlock_sent", "command": {"method": method, "params": params}}
+
+    if method == "setFan":
+        live_state["zone2"]["auto_fan"] = False
+        live_state["zone2"]["fan"] = params
+    elif method == "setLight":
+        live_state["zone2"]["auto_light"] = False
+        live_state["zone2"]["light"] = params
+    elif method == "setAutoFan":
+        live_state["zone2"]["auto_fan"] = params
+    elif method == "setAutoLight":
+        live_state["zone2"]["auto_light"] = params
+    elif method == "setAutoMode":
+        live_state["zone2"]["auto_fan"] = params
+        live_state["zone2"]["auto_light"] = params
+
+    live_state["zone2"]["auto_mode"] = (live_state["zone2"]["auto_fan"] and live_state["zone2"]["auto_light"])
+    live_state["zone2"]["updated_at"] = now_local().strftime("%H:%M:%S")
+    payload = json.dumps({"method": method, "params": params})
+    mqtt_client.publish(TOPIC_RPC_PUB, payload, qos=1, retain=True)
+    return {"status": "sent", "command": {"method": method, "params": params}}
+
 @app.get("/api/telemetry/latest")
 def get_latest_telemetry():
     with get_db() as c:
@@ -582,57 +662,80 @@ def get_ai_insights():
         alarms = [{"id": r[0], "time": short_time(r[1]), "severity": r[2], "source": r[3], "message": r[4]} for r in c.fetchall()]
     return generate_ai_insights(history, logs, alarms)
 
+
+@app.post("/api/ai/chat")
+def ai_copilot_chat(req: AiChatRequest, x_api_key: str = Header(default="")):
+    """Vietnamese AI Copilot Chat that can answer queries AND execute real IoT RPC actions."""
+    msg = (req.message or "").strip()
+    if not msg:
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+
+    with get_db() as c:
+        c.execute("SELECT timestamp, badge_id, employee_name, access_status, door_state FROM access_logs ORDER BY id DESC LIMIT 10")
+        logs = [{"time": short_time(r[0]), "badge": r[1], "name": r[2], "status": r[3], "door": r[4]} for r in c.fetchall()]
+        c.execute("SELECT id, timestamp, severity, source_node, message FROM system_alarms WHERE active = 1 ORDER BY id DESC LIMIT 5")
+        alarms = [{"id": r[0], "time": short_time(r[1]), "severity": r[2], "source": r[3], "message": r[4]} for r in c.fetchall()]
+
+    analytics = compute_smart_analytics()
+    result = handle_ai_chat(
+        message=msg,
+        live_state=live_state,
+        cross_zone=cross_zone_state,
+        analytics=analytics,
+        logs=logs,
+        alarms=alarms,
+        gemini_api_key=GEMINI_API_KEY,
+        gemini_model=GEMINI_MODEL,
+        deepseek_api_key=DEEPSEEK_API_KEY,
+        deepseek_model=DEEPSEEK_MODEL,
+    )
+
+    actions = result.get("actions") or []
+    executed_labels = []
+    if actions:
+        if API_KEY and not hmac.compare_digest(x_api_key, API_KEY):
+            raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key for AI device control")
+        for act in actions:
+            execute_rpc_action(act["method"], bool(act["params"]))
+            executed_labels.append(describe_action(act["method"], bool(act["params"])))
+
+    return {
+        "source": result["source"],
+        "reply": result["reply"],
+        "executed_actions": executed_labels,
+        "analytics": compute_smart_analytics(),
+    }
+
+
+@app.post("/api/ai/report")
+def ai_shift_report():
+    """Automated quantitative shift operations report from DB history."""
+    with get_db() as c:
+        c.execute("SELECT temperature, humidity, light_level FROM climate_telemetry ORDER BY id DESC LIMIT 200")
+        telemetry_rows = c.fetchall()
+        c.execute("SELECT timestamp, employee_name, access_status, door_state FROM access_logs ORDER BY id DESC LIMIT 100")
+        access_rows = c.fetchall()
+        c.execute("SELECT timestamp, severity, source_node, active FROM system_alarms ORDER BY id DESC LIMIT 50")
+        alarm_rows = c.fetchall()
+
+    return generate_shift_report(
+        live_state=live_state,
+        cross_zone=cross_zone_state,
+        analytics=compute_smart_analytics(),
+        telemetry_rows=telemetry_rows,
+        access_rows=access_rows,
+        alarm_rows=alarm_rows,
+        server_time=db_timestamp(),
+        gemini_api_key=GEMINI_API_KEY,
+        gemini_model=GEMINI_MODEL,
+        deepseek_api_key=DEEPSEEK_API_KEY,
+        deepseek_model=DEEPSEEK_MODEL,
+    )
+
+
 @app.post("/api/rpc", dependencies=[Depends(require_api_key)])
 def send_rpc_command(cmd: RpcCommand):
-    if cmd.method == "setSecurityArmed":
-        live_state["zone1"]["security_armed"] = cmd.params
-        return {"status": "security_mode_updated", "armed": cmd.params}
-
-    if cmd.method == "setEcoMode":
-        cross_zone_state["eco_mode_enabled"] = cmd.params
-        if not cmd.params:
-            cross_zone_state["eco_triggered"] = False
-            cross_zone_state["vacant_since"] = None
-        return {"status": "eco_mode_updated", "enabled": cmd.params}
-
-    if cmd.method == "unlockDoor":
-        db_ts = db_timestamp()
-        now_str = short_time(db_ts)
-        live_state["zone1"]["door"] = "UNLOCKED"
-        live_state["zone1"]["last_badge"] = "REMOTE"
-        live_state["zone1"]["last_employee"] = EMPLOYEE_DIRECTORY["REMOTE"]
-        live_state["zone1"]["last_access"] = "GRANTED"
-        live_state["zone1"]["updated_at"] = now_str
-        with get_db() as c:
-            c.execute(
-                '''INSERT INTO access_logs (timestamp, badge_id, employee_name, access_status, door_state)
-                   VALUES (?, ?, ?, ?, ?)''',
-                (db_ts, "REMOTE", EMPLOYEE_DIRECTORY["REMOTE"], "GRANTED", "UNLOCKED"),
-            )
-        payload = json.dumps({"method": "unlockDoor", "params": True})
-        # retain=False so ESP32 does not re-unlock on reconnect!
-        mqtt_client.publish(TOPIC_RPC_PUB, payload, qos=1, retain=False)
-        return {"status": "door_unlock_sent", "command": cmd.model_dump()}
-
-    if cmd.method == "setFan":
-        live_state["zone2"]["auto_fan"] = False
-        live_state["zone2"]["fan"] = cmd.params
-    elif cmd.method == "setLight":
-        live_state["zone2"]["auto_light"] = False
-        live_state["zone2"]["light"] = cmd.params
-    elif cmd.method == "setAutoFan":
-        live_state["zone2"]["auto_fan"] = cmd.params
-    elif cmd.method == "setAutoLight":
-        live_state["zone2"]["auto_light"] = cmd.params
-    elif cmd.method == "setAutoMode":
-        live_state["zone2"]["auto_fan"] = cmd.params
-        live_state["zone2"]["auto_light"] = cmd.params
-
-    live_state["zone2"]["auto_mode"] = (live_state["zone2"]["auto_fan"] and live_state["zone2"]["auto_light"])
-    live_state["zone2"]["updated_at"] = now_local().strftime("%H:%M:%S")
-    payload = json.dumps({"method": cmd.method, "params": cmd.params})
-    mqtt_client.publish(TOPIC_RPC_PUB, payload, qos=1, retain=True)
-    return {"status": "sent", "command": cmd.model_dump()}
+    return execute_rpc_action(cmd.method, cmd.params)
 
 @app.post("/api/alarms/clear", dependencies=[Depends(require_api_key)])
 def clear_all_alarms():
@@ -659,6 +762,7 @@ def health_check():
         "api_key_enabled": bool(API_KEY),
         "telegram_enabled": bool(TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID),
         "fcm_ready": FCM_READY,
+        "deepseek_ai_enabled": bool(DEEPSEEK_API_KEY),
         "gemini_ai_enabled": bool(GEMINI_API_KEY),
         "eco_mode_enabled": cross_zone_state["eco_mode_enabled"],
         "uptime_seconds": int(time.time() - STARTED_AT),
@@ -954,6 +1058,58 @@ def serve_dashboard():
             line-height: 1.5;
             white-space: pre-line;
             color: var(--body);
+        }
+        .ai-chat-row {
+            display: flex;
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .ai-input {
+            flex: 1;
+            min-height: 34px;
+            border-radius: var(--radius-pill);
+            border: 1px solid var(--hairline);
+            background: var(--bg);
+            color: var(--ink);
+            font-family: var(--font-text);
+            font-size: 12.5px;
+            padding: 0 14px;
+        }
+        .ai-input:focus {
+            outline: 2px solid var(--primary);
+            outline-offset: 1px;
+        }
+        .ai-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+        .ai-chip {
+            border-radius: var(--radius-pill);
+            border: 1px solid var(--hairline);
+            background: var(--bg);
+            color: var(--body);
+            font-family: var(--font-text);
+            font-size: 11px;
+            font-weight: 500;
+            padding: 3px 10px;
+            cursor: pointer;
+        }
+        .ai-chip:hover { border-color: var(--primary); color: var(--primary); }
+        .ai-actions-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+        .ai-action-badge {
+            font-size: 11px;
+            font-weight: 600;
+            background: var(--badge-ok-bg);
+            color: var(--status-ok);
+            border-radius: var(--radius-pill);
+            padding: 2px 9px;
         }
 
         /* 2-Zone Side-by-Side Workspace */
@@ -1338,22 +1494,39 @@ def serve_dashboard():
         <section class="smart-strip" aria-label="Tự động liên phòng và Trợ lý AI">
             <div class="smart-metrics">
                 <span class="smart-pill">Tiện nghi: <strong id="ai-comfort">--/100</strong></span>
+                <span class="smart-pill">Dự báo 5p: <strong id="ai-forecast">--</strong></span>
                 <span class="smart-pill">Công suất: <strong id="ai-power">-- W</strong></span>
-                <span class="smart-pill">Eco Liên Phòng (Z1→Z2): <strong id="eco-status">Bật</strong></span>
-                <span id="eco-last" class="card-footnote" style="max-width:340px">Sẵn sàng tự tắt Đèn/Quạt khi phòng trống 30s</span>
+                <span class="smart-pill">Eco (Z1→Z2): <strong id="eco-status">Bật</strong></span>
+                <span id="eco-last" class="card-footnote" style="max-width:260px">Sẵn sàng tự tắt khi phòng trống 30s</span>
             </div>
             <div class="smart-actions">
                 <button type="button" id="btn-eco-toggle" onclick="toggleEcoMode()" class="btn-pill btn-subtle">Tắt Eco</button>
-                <button type="button" id="btn-ai-run" onclick="runAiInsights()" class="btn-pill btn-primary">AI Phân tích</button>
+                <button type="button" id="btn-ai-report" onclick="runShiftReport()" class="btn-pill btn-outline">Báo cáo ca</button>
+                <button type="button" id="btn-ai-run" onclick="toggleAiCopilot()" class="btn-pill btn-primary">AI Copilot</button>
             </div>
         </section>
 
         <section id="ai-drawer" class="ai-drawer" aria-live="polite">
             <div class="ai-drawer-head">
-                <span id="ai-source" class="ai-source">Trợ lý AI Smart Office</span>
-                <button type="button" onclick="document.getElementById('ai-drawer').classList.remove('is-visible')" class="btn-pill btn-subtle" style="min-height:24px;padding:2px 10px">Đóng</button>
+                <span id="ai-source" class="ai-source">AI Copilot Smart Office — Ra lệnh &amp; Hỏi đáp tiếng Việt</span>
+                <div style="display:flex;gap:6px">
+                    <button type="button" id="btn-ai-copy" onclick="copyAiText()" class="btn-pill btn-subtle" style="display:none;min-height:24px;padding:2px 10px">Sao chép</button>
+                    <button type="button" onclick="document.getElementById('ai-drawer').classList.remove('is-visible')" class="btn-pill btn-subtle" style="min-height:24px;padding:2px 10px">Đóng</button>
+                </div>
             </div>
-            <p id="ai-summary" class="ai-body"></p>
+            <form class="ai-chat-row" onsubmit="event.preventDefault(); sendAiChat();">
+                <input id="ai-input" class="ai-input" type="text" placeholder="Nhập lệnh tiếng Việt: vd. 'Chuẩn bị phòng họp', 'Bật quạt và tắt đèn', 'Hôm nay ai đã vào?'..." autocomplete="off">
+                <button type="submit" id="btn-ai-send" class="btn-pill btn-primary">Gửi lệnh</button>
+            </form>
+            <div class="ai-chips">
+                <button type="button" class="ai-chip" onclick="sendAiChat('Chuẩn bị phòng họp')">Chuẩn bị phòng họp</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Có khách đến, mở cửa giúp tôi')">Mở cửa đón khách</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Rời văn phòng, tiết kiệm điện')">Rời phòng · Tiết kiệm điện</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Hôm nay ai đã vào văn phòng?')">Hôm nay ai đã vào?</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Dự báo nhiệt độ hiện tại thế nào?')">Dự báo nhiệt độ</button>
+            </div>
+            <div id="ai-actions-list" class="ai-actions-list"></div>
+            <p id="ai-summary" class="ai-body" style="margin-top:8px">Gõ yêu cầu hoặc chọn nhanh một kịch bản phía trên để AI Copilot điều khiển trực tiếp Wokwi và trả lời theo dữ liệu thực.</p>
         </section>
 
         <div class="zones-grid">
@@ -1651,25 +1824,85 @@ def serve_dashboard():
             await sendRpc('setEcoMode', !ecoEnabled);
         }
 
-        async function runAiInsights() {
-            const btn = document.getElementById('btn-ai-run');
+        function toggleAiCopilot() {
+            const drawer = document.getElementById('ai-drawer');
+            drawer.classList.toggle('is-visible');
+            if (drawer.classList.contains('is-visible')) {
+                document.getElementById('ai-input').focus();
+            }
+        }
+
+        async function sendAiChat(presetText) {
+            const input = document.getElementById('ai-input');
+            const msg = (presetText !== undefined ? presetText : input.value).trim();
+            if (!msg) return;
+            input.value = '';
             const drawer = document.getElementById('ai-drawer');
             const bodyEl = document.getElementById('ai-summary');
             const srcEl = document.getElementById('ai-source');
-            btn.disabled = true;
-            btn.textContent = 'Đang phân tích...';
+            const actEl = document.getElementById('ai-actions-list');
+            const sendBtn = document.getElementById('btn-ai-send');
+            document.getElementById('btn-ai-copy').style.display = 'none';
             drawer.classList.add('is-visible');
-            bodyEl.textContent = 'Đang tổng hợp telemetry, nhật ký RFID và cảnh báo...';
+            sendBtn.disabled = true;
+            sendBtn.textContent = 'Đang xử lý...';
+            actEl.innerHTML = '';
+            bodyEl.textContent = `Bạn: "${msg}"\nAI đang phân tích và thực thi...`;
             try {
-                const res = await fetch('/api/ai/insights', { method: 'POST' });
+                const res = await postApi('/api/ai/chat', { message: msg });
+                if (res.status === 401) {
+                    bodyEl.textContent = 'Cần nhập API Key hợp lệ để AI thực thi lệnh điều khiển thiết bị.';
+                    return;
+                }
                 const data = await res.json();
-                srcEl.textContent = 'Trợ lý AI · ' + (data.source || 'Smart Analytics');
-                bodyEl.textContent = data.summary || 'Không có dữ liệu.';
+                srcEl.textContent = 'AI Copilot · ' + (data.source || 'Smart Office AI');
+                bodyEl.textContent = data.reply || 'Đã xử lý xong.';
+                if (data.executed_actions && data.executed_actions.length > 0) {
+                    actEl.innerHTML = data.executed_actions.map(a => `<span class="ai-action-badge">✓ ${escapeHtml(a)}</span>`).join('');
+                    fetchData();
+                }
             } catch (e) {
-                bodyEl.textContent = 'Không thể kết nối máy chủ AI.';
+                bodyEl.textContent = 'Không thể kết nối AI Copilot.';
+            } finally {
+                sendBtn.disabled = false;
+                sendBtn.textContent = 'Gửi lệnh';
+            }
+        }
+
+        async function runShiftReport() {
+            const btn = document.getElementById('btn-ai-report');
+            const drawer = document.getElementById('ai-drawer');
+            const bodyEl = document.getElementById('ai-summary');
+            const srcEl = document.getElementById('ai-source');
+            const actEl = document.getElementById('ai-actions-list');
+            const copyBtn = document.getElementById('btn-ai-copy');
+            btn.disabled = true;
+            btn.textContent = 'Đang tạo...';
+            drawer.classList.add('is-visible');
+            actEl.innerHTML = '';
+            bodyEl.textContent = 'Đang tổng hợp báo cáo vận hành ca làm việc từ cơ sở dữ liệu...';
+            try {
+                const res = await fetch('/api/ai/report', { method: 'POST' });
+                const data = await res.json();
+                srcEl.textContent = 'Báo cáo Ca · ' + (data.source || 'AI Report');
+                bodyEl.textContent = data.report_text || 'Không có dữ liệu.';
+                copyBtn.style.display = 'inline-flex';
+            } catch (e) {
+                bodyEl.textContent = 'Không thể tạo báo cáo ca.';
             } finally {
                 btn.disabled = false;
-                btn.textContent = 'AI Phân tích';
+                btn.textContent = 'Báo cáo ca';
+            }
+        }
+
+        function copyAiText() {
+            const txt = document.getElementById('ai-summary').textContent || '';
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(txt).then(() => {
+                    const btn = document.getElementById('btn-ai-copy');
+                    btn.textContent = 'Đã sao chép';
+                    setTimeout(() => { btn.textContent = 'Sao chép'; }, 1500);
+                });
             }
         }
 
@@ -1697,6 +1930,15 @@ def serve_dashboard():
                     const a = data.analytics;
                     document.getElementById('ai-comfort').textContent = `${a.comfort_score}/100 (${a.comfort_label})`;
                     document.getElementById('ai-power').textContent = `${a.power_watts} W`;
+                    const fc = a.forecast;
+                    const fcEl = document.getElementById('ai-forecast');
+                    if (fc && fc.available) {
+                        const arrow = fc.slope_per_min >= 0.15 ? '↑' : (fc.slope_per_min <= -0.15 ? '↓' : '→');
+                        const eta = (fc.minutes_to_overheat !== null && fc.minutes_to_overheat > 0) ? ` · !35°C ~${fc.minutes_to_overheat}p` : '';
+                        fcEl.textContent = `${fc.predicted_5m}°C ${arrow}${eta}`;
+                    } else {
+                        fcEl.textContent = 'Đang thu thập';
+                    }
                 }
                 if (data.cross_zone) {
                     const cz = data.cross_zone;
@@ -1787,7 +2029,8 @@ def serve_dashboard():
             } catch (e) {}
         }
 
-        setInterval(fetchData, 1000);
+        setInterval(() => { if (!document.hidden) fetchData(); }, 2500);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchData(); });
         fetchData();
     </script>
 </body>
@@ -2134,17 +2377,25 @@ def serve_mobile_app():
             </button>
         </section>
 
-        <!-- SMART AI & ECO -->
+        <!-- SMART AI COPILOT -->
         <section class="zone-block">
             <div class="card">
                 <div class="row-between" style="margin-bottom:8px">
                     <div>
-                        <p class="k-label">Trợ lý AI &amp; Eco Liên Phòng</p>
-                        <p id="m-comfort" class="k-sub" style="margin:0">Tiện nghi: --/100 · Công suất: -- W</p>
+                        <p class="k-label">AI Copilot &amp; Dự báo 5 phút</p>
+                        <p id="m-comfort" class="k-sub" style="margin:0">Tiện nghi: --/100 · Dự báo: --</p>
                     </div>
-                    <button type="button" id="m-ai-btn" onclick="runMobileAi()" class="btn-pill btn-primary">AI Phân tích</button>
                 </div>
-                <p id="m-ai-out" class="k-sub" style="white-space:pre-line;display:none;margin-top:8px"></p>
+                <form style="display:flex;gap:6px;margin-top:6px" onsubmit="event.preventDefault(); sendMobileAi();">
+                    <input id="m-ai-input" type="text" placeholder="Ra lệnh: 'Bật quạt', 'Mở cửa', 'Chuẩn bị họp'..." style="flex:1;min-height:38px;border-radius:9999px;border:1px solid var(--hairline);background:var(--bg);color:var(--ink);padding:0 12px;font-size:13px">
+                    <button type="submit" id="m-ai-btn" class="btn-pill btn-primary" style="min-height:38px">Gửi</button>
+                </form>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                    <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Chuẩn bị phòng họp')">Chuẩn bị họp</button>
+                    <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Rời phòng tiết kiệm điện')">Rời phòng</button>
+                    <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Dự báo nhiệt độ')">Dự báo nhiệt</button>
+                </div>
+                <p id="m-ai-out" class="k-sub" style="white-space:pre-line;display:none;margin-top:10px"></p>
             </div>
         </section>
 
@@ -2242,22 +2493,34 @@ def serve_mobile_app():
         async function clearAlarms() { await postApi('/api/alarms/clear'); sync(); }
         function toggleFan() { rpc('setFan', !fanState); }
         function toggleLight() { rpc('setLight', !lightState); }
-        async function runMobileAi() {
+        async function sendMobileAi(preset) {
+            const input = document.getElementById('m-ai-input');
+            const msg = (preset !== undefined ? preset : input.value).trim();
+            if (!msg) return;
+            input.value = '';
             const btn = document.getElementById('m-ai-btn');
             const out = document.getElementById('m-ai-out');
             btn.disabled = true;
-            btn.textContent = 'Đang chạy...';
+            btn.textContent = '...';
             out.style.display = 'block';
-            out.textContent = 'Đang phân tích...';
+            out.textContent = 'AI đang xử lý...';
             try {
-                const res = await fetch('/api/ai/insights', { method: 'POST' });
+                const res = await postApi('/api/ai/chat', { message: msg });
+                if (res.status === 401) {
+                    out.textContent = 'Cần nhập API Key để AI điều khiển thiết bị.';
+                    return;
+                }
                 const data = await res.json();
-                out.textContent = `[${data.source}]\n${data.summary}`;
+                const acts = (data.executed_actions && data.executed_actions.length)
+                    ? '\n✓ ' + data.executed_actions.join(' · ')
+                    : '';
+                out.textContent = `[${data.source}]\n${data.reply}${acts}`;
+                if (acts) sync();
             } catch (e) {
-                out.textContent = 'Không thể kết nối AI.';
+                out.textContent = 'Không thể kết nối AI Copilot.';
             } finally {
                 btn.disabled = false;
-                btn.textContent = 'AI Phân tích';
+                btn.textContent = 'Gửi';
             }
         }
 
@@ -2269,7 +2532,9 @@ def serve_mobile_app():
                 fanState = z2.fan; lightState = z2.light;
 
                 if (d.analytics) {
-                    document.getElementById('m-comfort').textContent = `Tiện nghi: ${d.analytics.comfort_score}/100 (${d.analytics.comfort_label}) · ${d.analytics.power_watts}W`;
+                    const fc = d.analytics.forecast;
+                    const fcStr = (fc && fc.available) ? ` · 5p: ${fc.predicted_5m}°C` : '';
+                    document.getElementById('m-comfort').textContent = `Tiện nghi: ${d.analytics.comfort_score}/100 · ${d.analytics.power_watts}W${fcStr}`;
                 }
 
                 document.getElementById('m-sync').textContent = 'Trực tuyến • ' + (z2.updated_at === 'Waiting...' ? 'Đang chờ' : z2.updated_at);
@@ -2297,7 +2562,8 @@ def serve_mobile_app():
                 }
             } catch (e) {}
         }
-        setInterval(sync, 1000);
+        setInterval(() => { if (!document.hidden) sync(); }, 2500);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
         sync();
     </script>
 </body>
