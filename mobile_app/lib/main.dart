@@ -160,6 +160,7 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
   String lastEmployee = 'Chưa có';
   String lastSync = 'Đang kết nối...';
   bool connected = false;
+  int _consecutiveFailures = 0;
 
   int comfortScore = 0;
   String comfortLabel = '--';
@@ -207,7 +208,7 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
     try {
       final res = await http
           .get(Uri.parse('$serverUrl/api/telemetry/latest'))
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         final z1 = (data['live']?['zone1'] ?? {}) as Map<String, dynamic>;
@@ -218,6 +219,7 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
 
         if (!mounted) return;
         setState(() {
+          _consecutiveFailures = 0;
           connected = true;
           temp = (z2['temperature'] ?? 0).toDouble();
           hum = (z2['humidity'] ?? 0).toDouble();
@@ -254,13 +256,23 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           }
           activeAlarms = alarms;
         });
+      } else {
+        _consecutiveFailures++;
+        if (_consecutiveFailures >= 3 && mounted) {
+          setState(() {
+            connected = false;
+            lastSync = 'HTTP ${res.statusCode}';
+          });
+        }
       }
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        connected = false;
-        lastSync = 'Mất kết nối';
-      });
+      _consecutiveFailures++;
+      if (_consecutiveFailures >= 3 && mounted) {
+        setState(() {
+          connected = false;
+          lastSync = 'Mất kết nối';
+        });
+      }
     }
   }
 
@@ -329,6 +341,13 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           aiExecuted = acts;
         });
         if (acts.isNotEmpty) await _fetchTelemetry();
+      } else {
+        setState(() {
+          aiSource = 'HTTP ${res.statusCode}';
+          aiSummary = res.statusCode == 404
+              ? 'Server hiện tại chưa có API /api/ai/chat (cần merge lên main cho Render hoặc đổi URL sang http://localhost:8000).'
+              : 'Lỗi máy chủ (HTTP ${res.statusCode}).';
+        });
       }
     } catch (e) {
       if (!mounted) return;
