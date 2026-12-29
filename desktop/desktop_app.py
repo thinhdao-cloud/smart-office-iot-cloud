@@ -186,8 +186,8 @@ class SmartOfficeApiClient:
         except Exception as e:
             return False, {"source": "Lỗi kết nối", "summary": str(e)}
 
-    def send_ai_chat(self, message: str, timeout: float = 12.0) -> tuple[bool, int, dict]:
-        data = json.dumps({"message": message}).encode("utf-8")
+    def send_ai_chat(self, message: str, history: list | None = None, timeout: float = 12.0) -> tuple[bool, int, dict]:
+        data = json.dumps({"message": message, "history": history or []}).encode("utf-8")
         req = urllib.request.Request(
             f"{self.api_base}/api/ai/chat",
             data=data,
@@ -218,6 +218,7 @@ class SmartOfficeDesktopApp:
         self.last_alarm_id = None
         self._poll_in_flight = False
         self._latest_data = None
+        self._ai_history = []
 
         self._build_ui()
         self._apply_theme()
@@ -321,19 +322,19 @@ class SmartOfficeDesktopApp:
             command=lambda: self.ai_box.pack_forget(),
         )
         self.btn_ai_close.pack(side="right")
-
-        self.ai_input_row = tk.Frame(self.ai_box)
-        self.ai_input_row.pack(fill="x", pady=(0, 6))
-        self.ai_entry_var = tk.StringVar()
-        self.ai_entry = tk.Entry(self.ai_input_row, textvariable=self.ai_entry_var, font=("Segoe UI", 9), relief="flat")
-        self.ai_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 6))
-        self.ai_entry.bind("<Return>", lambda _e: self._send_ai_chat())
-        self.btn_ai_send = tk.Button(
-            self.ai_input_row, text="Gửi lệnh", font=("Segoe UI", 9, "bold"),
-            relief="flat", bd=0, padx=12, pady=4, cursor="hand2",
-            command=self._send_ai_chat,
+        self.btn_ai_clear = tk.Button(
+            self.ai_head, text="Xóa lịch sử", font=("Segoe UI", 8, "bold"),
+            relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
+            command=self._clear_ai_history,
         )
-        self.btn_ai_send.pack(side="right")
+        self.btn_ai_clear.pack(side="right", padx=(0, 6))
+
+        self.ai_log = tk.Text(
+            self.ai_box, height=6, wrap="word", font=("Segoe UI", 9),
+            relief="flat", bd=0, padx=8, pady=6, state="disabled",
+        )
+        self.ai_log.pack(fill="x", pady=(0, 6))
+        self._append_ai_log("AI Copilot", "Sẵn sàng! Bấm kịch bản nhanh hoặc nhập lệnh tiếng Việt bên dưới.", "bot")
 
         self.ai_chips_row = tk.Frame(self.ai_box)
         self.ai_chips_row.pack(fill="x", pady=(0, 6))
@@ -352,8 +353,18 @@ class SmartOfficeDesktopApp:
             b.pack(side="left", padx=(0, 6))
             self.ai_chip_btns.append(b)
 
-        self.ai_body_lbl = tk.Label(self.ai_box, text="Gõ lệnh tiếng Việt hoặc chọn kịch bản nhanh phía trên.", font=("Segoe UI", 9), justify="left", anchor="w", wraplength=900)
-        self.ai_body_lbl.pack(fill="x")
+        self.ai_input_row = tk.Frame(self.ai_box)
+        self.ai_input_row.pack(fill="x")
+        self.ai_entry_var = tk.StringVar()
+        self.ai_entry = tk.Entry(self.ai_input_row, textvariable=self.ai_entry_var, font=("Segoe UI", 9), relief="flat")
+        self.ai_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 6))
+        self.ai_entry.bind("<Return>", lambda _e: self._send_ai_chat())
+        self.btn_ai_send = tk.Button(
+            self.ai_input_row, text="Gửi lệnh", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=12, pady=4, cursor="hand2",
+            command=self._send_ai_chat,
+        )
+        self.btn_ai_send.pack(side="right")
 
         # 4. Two-Zone Side-by-Side Workspace (1 single frame!)
         self.zones = tk.Frame(self.main)
@@ -562,11 +573,15 @@ class SmartOfficeDesktopApp:
         self.ai_chips_row.configure(bg=c["surface"])
         self.ai_src_lbl.configure(bg=c["surface"], fg=c["primary"])
         self.btn_ai_close.configure(bg=c["surface_raised"], fg=c["ink"])
+        self.btn_ai_clear.configure(bg=c["surface_raised"], fg=c["ink"])
+        self.ai_log.configure(bg=c["card"], fg=c["body"])
+        self.ai_log.tag_configure("user", foreground=c["primary"], font=("Segoe UI", 9, "bold"))
+        self.ai_log.tag_configure("bot", foreground=c["ink"], font=("Segoe UI", 9, "bold"))
+        self.ai_log.tag_configure("act", foreground=c["ok"], font=("Segoe UI", 9, "bold"))
         self.ai_entry.configure(bg=c["card"], fg=c["ink"], insertbackground=c["ink"])
         self.btn_ai_send.configure(bg=c["primary"], fg=c["on_primary"])
         for b in self.ai_chip_btns:
             b.configure(bg=c["card"], fg=c["body"])
-        self.ai_body_lbl.configure(bg=c["surface"], fg=c["body"])
 
         self.zones.configure(bg=c["bg"])
         for panel in (self.z1_panel, self.z2_panel):
@@ -676,6 +691,24 @@ class SmartOfficeDesktopApp:
             self.ai_box.pack(fill="x", before=self.zones, pady=(0, 12))
             self.ai_entry.focus_set()
 
+    def _append_ai_log(self, sender: str, text: str, tag: str = "bot", actions: list | None = None):
+        self.ai_log.configure(state="normal")
+        if self.ai_log.index("end-1c") != "1.0":
+            self.ai_log.insert("end", "\n")
+        self.ai_log.insert("end", f"{sender}: ", tag)
+        self.ai_log.insert("end", f"{text}\n")
+        if actions:
+            self.ai_log.insert("end", f"   ✓ Đã thực thi: {' · '.join(actions)}\n", "act")
+        self.ai_log.see("end")
+        self.ai_log.configure(state="disabled")
+
+    def _clear_ai_history(self):
+        self._ai_history = []
+        self.ai_log.configure(state="normal")
+        self.ai_log.delete("1.0", "end")
+        self.ai_log.configure(state="disabled")
+        self._append_ai_log("AI Copilot", "Đã xóa lịch sử trò chuyện.", "bot")
+
     def _send_ai_chat(self, preset: str | None = None):
         msg = (preset if preset is not None else self.ai_entry_var.get()).strip()
         if not msg:
@@ -684,23 +717,26 @@ class SmartOfficeDesktopApp:
             self.ai_entry_var.set("")
         if not self.ai_box.winfo_ismapped():
             self.ai_box.pack(fill="x", before=self.zones, pady=(0, 12))
+        self._append_ai_log("Bạn", msg, "user")
         self.btn_ai_send.configure(state="disabled", text="Đang xử lý...")
-        self.ai_body_lbl.configure(text=f'Bạn: "{msg}"\nAI đang phân tích và thực thi...')
+        hist_snapshot = self._ai_history[-6:]
 
         def _worker():
-            ok, code, data = self.client.send_ai_chat(msg)
+            ok, code, data = self.client.send_ai_chat(msg, history=hist_snapshot)
             def _done():
                 self.btn_ai_send.configure(state="normal", text="Gửi lệnh")
                 if not ok and code == 401:
-                    self.ai_body_lbl.configure(text="Lỗi 401: Cần nhập API Key đúng trong Cài đặt để AI điều khiển thiết bị.")
+                    self._append_ai_log("AI Copilot", "Lỗi 401: Cần nhập API Key đúng trong Cài đặt để AI điều khiển thiết bị.", "bot")
                     return
-                self.ai_src_lbl.configure(text=f"AI Copilot · {data.get('source', 'Smart Office AI')}")
+                src = data.get("source", "Smart Office AI")
+                self.ai_src_lbl.configure(text=f"AI Copilot · {src}")
                 reply = data.get("reply", "Đã xử lý xong.")
                 acts = data.get("executed_actions") or []
+                self._append_ai_log(src, reply, "bot", actions=acts)
+                self._ai_history.append({"role": "user", "text": msg})
+                self._ai_history.append({"role": "assistant", "text": reply})
                 if acts:
-                    reply = f"{reply}\n✓ Đã thực thi: {' · '.join(acts)}"
                     self._poll_once()
-                self.ai_body_lbl.configure(text=reply)
             self.root.after(0, _done)
 
         threading.Thread(target=_worker, daemon=True).start()

@@ -339,16 +339,25 @@ def handle_ai_chat(
     analytics: dict,
     logs: list,
     alarms: list,
+    history: list | None = None,
     gemini_api_key: str = "",
     gemini_model: str = "gemini-2.5-flash",
     deepseek_api_key: str = "",
     deepseek_model: str = "deepseek-chat",
 ) -> dict:
     """Hybrid AI Copilot Chat: DeepSeek -> Gemini -> local Vietnamese engine."""
+    history_lines = []
+    for turn in (history or [])[-6:]:
+        role = "Người dùng" if turn.get("role") == "user" else "AI"
+        txt = str(turn.get("text") or "").strip()
+        if txt:
+            history_lines.append(f"- {role}: {txt[:200]}")
+    history_block = ("\nLịch sử hội thoại gần nhất:\n" + "\n".join(history_lines) + "\n") if history_lines else ""
+
     prompt = (
         "Bạn là AI Copilot điều khiển hệ thống Smart Office IoT (Mini-ThingsBoard). "
         "Hãy trả về DUY NHẤT một đối tượng JSON hợp lệ (không bọc markdown ```json) với cấu trúc:\n"
-        '{"reply": "<câu trả lời tiếng Việt ngắn gọn, tự nhiên>", "actions": [{"method": "<tên lệnh>", "params": true|false}]}\n'
+        '{"reply": "<câu trả lời tiếng Việt ngắn gọn, rõ ràng đã làm gì hoặc số liệu gì>", "actions": [{"method": "<tên lệnh>", "params": true|false}]}\n'
         "Các method được phép dùng trong actions: "
         "unlockDoor (params: true), setFan (true/false), setLight (true/false), "
         "setAutoFan (true), setAutoLight (true), setAutoMode (true), setEcoMode (true/false), "
@@ -360,8 +369,9 @@ def handle_ai_chat(
         f"- Eco Liên Phòng: {json.dumps(cross_zone, ensure_ascii=False)}\n"
         f"- Phân tích & Dự báo: {json.dumps(analytics, ensure_ascii=False)}\n"
         f"- Cảnh báo đang bật ({len(alarms)}): {json.dumps(alarms[:3], ensure_ascii=False)}\n"
-        f"- Nhật ký RFID gần nhất: {json.dumps(logs[:5], ensure_ascii=False)}\n\n"
-        f"Yêu cầu người dùng: {message}"
+        f"- Nhật ký RFID gần nhất: {json.dumps(logs[:5], ensure_ascii=False)}"
+        f"{history_block}\n"
+        f"Yêu cầu mới nhất của người dùng: {message}"
     )
 
     if deepseek_api_key:
