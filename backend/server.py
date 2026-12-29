@@ -563,6 +563,7 @@ class RpcCommand(BaseModel):
 
 class AiChatRequest(BaseModel):
     message: str
+    history: list[dict] = []
 
 
 def execute_rpc_action(method: str, params: bool) -> dict:
@@ -684,6 +685,7 @@ def ai_copilot_chat(req: AiChatRequest, x_api_key: str = Header(default="")):
         analytics=analytics,
         logs=logs,
         alarms=alarms,
+        history=req.history,
         gemini_api_key=GEMINI_API_KEY,
         gemini_model=GEMINI_MODEL,
         deepseek_api_key=DEEPSEEK_API_KEY,
@@ -1111,6 +1113,45 @@ def serve_dashboard():
             border-radius: var(--radius-pill);
             padding: 2px 9px;
         }
+        .ai-thread {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 240px;
+            overflow-y: auto;
+            margin-top: 10px;
+            padding: 8px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--hairline);
+            background: var(--bg);
+        }
+        .ai-bubble {
+            max-width: 86%;
+            padding: 8px 12px;
+            border-radius: 14px;
+            font-size: 12.5px;
+            line-height: 1.45;
+            white-space: pre-line;
+        }
+        .ai-bubble.user {
+            align-self: flex-end;
+            background: var(--primary);
+            color: var(--on-primary);
+            border-bottom-right-radius: 4px;
+        }
+        .ai-bubble.bot {
+            align-self: flex-start;
+            background: var(--surface);
+            color: var(--body);
+            border: 1px solid var(--hairline);
+            border-bottom-left-radius: 4px;
+        }
+        .ai-bubble-meta {
+            font-size: 10px;
+            opacity: 0.78;
+            margin-bottom: 3px;
+            font-weight: 600;
+        }
 
         /* 2-Zone Side-by-Side Workspace */
         .zones-grid {
@@ -1510,14 +1551,17 @@ def serve_dashboard():
             <div class="ai-drawer-head">
                 <span id="ai-source" class="ai-source">AI Copilot Smart Office — Ra lệnh &amp; Hỏi đáp tiếng Việt</span>
                 <div style="display:flex;gap:6px">
-                    <button type="button" id="btn-ai-copy" onclick="copyAiText()" class="btn-pill btn-subtle" style="display:none;min-height:24px;padding:2px 10px">Sao chép</button>
+                    <button type="button" id="btn-ai-copy" onclick="copyAiText()" class="btn-pill btn-subtle" style="display:none;min-height:24px;padding:2px 10px">Sao chép báo cáo</button>
+                    <button type="button" onclick="clearAiHistory()" class="btn-pill btn-subtle" style="min-height:24px;padding:2px 10px">Xóa lịch sử</button>
                     <button type="button" onclick="document.getElementById('ai-drawer').classList.remove('is-visible')" class="btn-pill btn-subtle" style="min-height:24px;padding:2px 10px">Đóng</button>
                 </div>
             </div>
-            <form class="ai-chat-row" onsubmit="event.preventDefault(); sendAiChat();">
-                <input id="ai-input" class="ai-input" type="text" placeholder="Nhập lệnh tiếng Việt: vd. 'Chuẩn bị phòng họp', 'Bật quạt và tắt đèn', 'Hôm nay ai đã vào?'..." autocomplete="off">
-                <button type="submit" id="btn-ai-send" class="btn-pill btn-primary">Gửi lệnh</button>
-            </form>
+            <div id="ai-thread" class="ai-thread">
+                <div class="ai-bubble bot">
+                    <div class="ai-bubble-meta">AI Copilot</div>
+                    Xin chào! Bạn hãy gõ câu hỏi hoặc bấm nhanh một lệnh bên dưới — mọi lượt hỏi đáp và hành động đã thực thi sẽ được lưu theo dòng thời gian tại đây.
+                </div>
+            </div>
             <div class="ai-chips">
                 <button type="button" class="ai-chip" onclick="sendAiChat('Chuẩn bị phòng họp')">Chuẩn bị phòng họp</button>
                 <button type="button" class="ai-chip" onclick="sendAiChat('Có khách đến, mở cửa giúp tôi')">Mở cửa đón khách</button>
@@ -1525,8 +1569,10 @@ def serve_dashboard():
                 <button type="button" class="ai-chip" onclick="sendAiChat('Hôm nay ai đã vào văn phòng?')">Hôm nay ai đã vào?</button>
                 <button type="button" class="ai-chip" onclick="sendAiChat('Dự báo nhiệt độ hiện tại thế nào?')">Dự báo nhiệt độ</button>
             </div>
-            <div id="ai-actions-list" class="ai-actions-list"></div>
-            <p id="ai-summary" class="ai-body" style="margin-top:8px">Gõ yêu cầu hoặc chọn nhanh một kịch bản phía trên để AI Copilot điều khiển trực tiếp Wokwi và trả lời theo dữ liệu thực.</p>
+            <form class="ai-chat-row" onsubmit="event.preventDefault(); sendAiChat();">
+                <input id="ai-input" class="ai-input" type="text" placeholder="Nhập lệnh tiếng Việt: vd. 'Chuẩn bị phòng họp', 'Bật quạt và tắt đèn', 'Hôm nay ai đã vào?'..." autocomplete="off">
+                <button type="submit" id="btn-ai-send" class="btn-pill btn-primary">Gửi lệnh</button>
+            </form>
         </section>
 
         <div class="zones-grid">
@@ -1824,6 +1870,9 @@ def serve_dashboard():
             await sendRpc('setEcoMode', !ecoEnabled);
         }
 
+        let aiChatHistory = [];
+        let lastReportText = '';
+
         function toggleAiCopilot() {
             const drawer = document.getElementById('ai-drawer');
             drawer.classList.toggle('is-visible');
@@ -1832,37 +1881,73 @@ def serve_dashboard():
             }
         }
 
+        function appendAiBubble(role, meta, text, actions = []) {
+            const thread = document.getElementById('ai-thread');
+            const div = document.createElement('div');
+            div.className = 'ai-bubble ' + (role === 'user' ? 'user' : 'bot');
+            let html = `<div class="ai-bubble-meta">${escapeHtml(meta)}</div><div>${escapeHtml(text)}</div>`;
+            if (actions && actions.length > 0) {
+                html += '<div class="ai-actions-list">' + actions.map(a => `<span class="ai-action-badge">✓ ${escapeHtml(a)}</span>`).join('') + '</div>';
+            }
+            div.innerHTML = html;
+            thread.appendChild(div);
+            thread.scrollTop = thread.scrollHeight;
+            return div;
+        }
+
+        function clearAiHistory() {
+            aiChatHistory = [];
+            lastReportText = '';
+            document.getElementById('btn-ai-copy').style.display = 'none';
+            const thread = document.getElementById('ai-thread');
+            thread.innerHTML = '<div class="ai-bubble bot"><div class="ai-bubble-meta">AI Copilot</div>Đã xóa lịch sử trò chuyện. Mời bạn nhập lệnh mới.</div>';
+        }
+
         async function sendAiChat(presetText) {
             const input = document.getElementById('ai-input');
             const msg = (presetText !== undefined ? presetText : input.value).trim();
             if (!msg) return;
             input.value = '';
             const drawer = document.getElementById('ai-drawer');
-            const bodyEl = document.getElementById('ai-summary');
             const srcEl = document.getElementById('ai-source');
-            const actEl = document.getElementById('ai-actions-list');
             const sendBtn = document.getElementById('btn-ai-send');
-            document.getElementById('btn-ai-copy').style.display = 'none';
             drawer.classList.add('is-visible');
+
+            const nowStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+            appendAiBubble('user', `Bạn · ${nowStr}`, msg);
+            const pendingEl = appendAiBubble('bot', 'AI Copilot', 'Đang phân tích và thực thi...');
+
             sendBtn.disabled = true;
             sendBtn.textContent = 'Đang xử lý...';
-            actEl.innerHTML = '';
-            bodyEl.textContent = `Bạn: "${msg}"\nAI đang phân tích và thực thi...`;
             try {
-                const res = await postApi('/api/ai/chat', { message: msg });
+                const res = await postApi('/api/ai/chat', { message: msg, history: aiChatHistory.slice(-6) });
                 if (res.status === 401) {
-                    bodyEl.textContent = 'Cần nhập API Key hợp lệ để AI thực thi lệnh điều khiển thiết bị.';
+                    pendingEl.innerHTML = '<div class="ai-bubble-meta">Yêu cầu xác thực</div><div>Cần nhập API Key hợp lệ để AI thực thi lệnh điều khiển thiết bị.</div>';
+                    return;
+                }
+                if (!res.ok) {
+                    pendingEl.innerHTML = `<div class="ai-bubble-meta">Lỗi HTTP ${res.status}</div><div>Không thể xử lý yêu cầu (HTTP ${res.status}).</div>`;
                     return;
                 }
                 const data = await res.json();
-                srcEl.textContent = 'AI Copilot · ' + (data.source || 'Smart Office AI');
-                bodyEl.textContent = data.reply || 'Đã xử lý xong.';
-                if (data.executed_actions && data.executed_actions.length > 0) {
-                    actEl.innerHTML = data.executed_actions.map(a => `<span class="ai-action-badge">✓ ${escapeHtml(a)}</span>`).join('');
-                    fetchData();
+                const src = data.source || 'Smart Office AI';
+                const reply = data.reply || 'Đã xử lý xong.';
+                const acts = data.executed_actions || [];
+                srcEl.textContent = 'AI Copilot · ' + src;
+
+                let html = `<div class="ai-bubble-meta">${escapeHtml(src)} · ${nowStr}</div><div>${escapeHtml(reply)}</div>`;
+                if (acts.length > 0) {
+                    html += '<div class="ai-actions-list">' + acts.map(a => `<span class="ai-action-badge">✓ ${escapeHtml(a)}</span>`).join('') + '</div>';
                 }
+                pendingEl.innerHTML = html;
+                const thread = document.getElementById('ai-thread');
+                thread.scrollTop = thread.scrollHeight;
+
+                aiChatHistory.push({ role: 'user', text: msg });
+                aiChatHistory.push({ role: 'assistant', text: reply });
+                if (acts.length > 0) fetchData();
             } catch (e) {
-                bodyEl.textContent = 'Không thể kết nối AI Copilot.';
+                pendingEl.innerHTML = '<div class="ai-bubble-meta">Lỗi kết nối</div><div>Không thể kết nối AI Copilot.</div>';
             } finally {
                 sendBtn.disabled = false;
                 sendBtn.textContent = 'Gửi lệnh';
@@ -1872,23 +1957,26 @@ def serve_dashboard():
         async function runShiftReport() {
             const btn = document.getElementById('btn-ai-report');
             const drawer = document.getElementById('ai-drawer');
-            const bodyEl = document.getElementById('ai-summary');
             const srcEl = document.getElementById('ai-source');
-            const actEl = document.getElementById('ai-actions-list');
             const copyBtn = document.getElementById('btn-ai-copy');
             btn.disabled = true;
             btn.textContent = 'Đang tạo...';
             drawer.classList.add('is-visible');
-            actEl.innerHTML = '';
-            bodyEl.textContent = 'Đang tổng hợp báo cáo vận hành ca làm việc từ cơ sở dữ liệu...';
+            const nowStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+            appendAiBubble('user', `Bạn · ${nowStr}`, 'Tạo báo cáo vận hành ca làm việc');
+            const pendingEl = appendAiBubble('bot', 'AI Report', 'Đang tổng hợp dữ liệu từ cơ sở dữ liệu...');
             try {
                 const res = await fetch('/api/ai/report', { method: 'POST' });
                 const data = await res.json();
-                srcEl.textContent = 'Báo cáo Ca · ' + (data.source || 'AI Report');
-                bodyEl.textContent = data.report_text || 'Không có dữ liệu.';
+                const src = data.source || 'AI Report';
+                lastReportText = data.report_text || 'Không có dữ liệu.';
+                srcEl.textContent = 'Báo cáo Ca · ' + src;
+                pendingEl.innerHTML = `<div class="ai-bubble-meta">${escapeHtml(src)} · ${nowStr}</div><div>${escapeHtml(lastReportText)}</div>`;
                 copyBtn.style.display = 'inline-flex';
+                const thread = document.getElementById('ai-thread');
+                thread.scrollTop = thread.scrollHeight;
             } catch (e) {
-                bodyEl.textContent = 'Không thể tạo báo cáo ca.';
+                pendingEl.innerHTML = '<div class="ai-bubble-meta">Lỗi</div><div>Không thể tạo báo cáo ca.</div>';
             } finally {
                 btn.disabled = false;
                 btn.textContent = 'Báo cáo ca';
@@ -1896,12 +1984,11 @@ def serve_dashboard():
         }
 
         function copyAiText() {
-            const txt = document.getElementById('ai-summary').textContent || '';
-            if (navigator.clipboard) {
-                navigator.clipboard.writeText(txt).then(() => {
+            if (lastReportText && navigator.clipboard) {
+                navigator.clipboard.writeText(lastReportText).then(() => {
                     const btn = document.getElementById('btn-ai-copy');
                     btn.textContent = 'Đã sao chép';
-                    setTimeout(() => { btn.textContent = 'Sao chép'; }, 1500);
+                    setTimeout(() => { btn.textContent = 'Sao chép báo cáo'; }, 1500);
                 });
             }
         }
@@ -2385,17 +2472,21 @@ def serve_mobile_app():
                         <p class="k-label">AI Copilot &amp; Dự báo 5 phút</p>
                         <p id="m-comfort" class="k-sub" style="margin:0">Tiện nghi: --/100 · Dự báo: --</p>
                     </div>
+                    <button type="button" onclick="clearMobileAi()" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px">Xóa</button>
                 </div>
-                <form style="display:flex;gap:6px;margin-top:6px" onsubmit="event.preventDefault(); sendMobileAi();">
-                    <input id="m-ai-input" type="text" placeholder="Ra lệnh: 'Bật quạt', 'Mở cửa', 'Chuẩn bị họp'..." style="flex:1;min-height:38px;border-radius:9999px;border:1px solid var(--hairline);background:var(--bg);color:var(--ink);padding:0 12px;font-size:13px">
-                    <button type="submit" id="m-ai-btn" class="btn-pill btn-primary" style="min-height:38px">Gửi</button>
-                </form>
-                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+                <div id="m-ai-thread" style="display:flex;flex-direction:column;gap:8px;max-height:220px;overflow-y:auto;padding:8px;border-radius:14px;border:1px solid var(--hairline);background:var(--bg);margin-bottom:8px">
+                    <div style="font-size:12px;color:var(--muted)">AI Copilot sẵn sàng! Bấm nhanh kịch bản hoặc gõ yêu cầu bên dưới.</div>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">
                     <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Chuẩn bị phòng họp')">Chuẩn bị họp</button>
+                    <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Có khách đến, mở cửa giúp tôi')">Mở cửa</button>
                     <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Rời phòng tiết kiệm điện')">Rời phòng</button>
                     <button type="button" class="btn-pill btn-subtle" style="font-size:11px;padding:4px 10px" onclick="sendMobileAi('Dự báo nhiệt độ')">Dự báo nhiệt</button>
                 </div>
-                <p id="m-ai-out" class="k-sub" style="white-space:pre-line;display:none;margin-top:10px"></p>
+                <form style="display:flex;gap:6px" onsubmit="event.preventDefault(); sendMobileAi();">
+                    <input id="m-ai-input" type="text" placeholder="Ra lệnh: 'Bật quạt', 'Mở cửa', 'Chuẩn bị họp'..." style="flex:1;min-height:38px;border-radius:9999px;border:1px solid var(--hairline);background:var(--bg);color:var(--ink);padding:0 12px;font-size:13px">
+                    <button type="submit" id="m-ai-btn" class="btn-pill btn-primary" style="min-height:38px">Gửi</button>
+                </form>
             </div>
         </section>
 
@@ -2493,31 +2584,53 @@ def serve_mobile_app():
         async function clearAlarms() { await postApi('/api/alarms/clear'); sync(); }
         function toggleFan() { rpc('setFan', !fanState); }
         function toggleLight() { rpc('setLight', !lightState); }
+        let mAiHistory = [];
+        function escM(t) { return String(t ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
+        function clearMobileAi() {
+            mAiHistory = [];
+            document.getElementById('m-ai-thread').innerHTML = '<div style="font-size:12px;color:var(--muted)">Đã xóa lịch sử chat.</div>';
+        }
+        function addMobileBubble(role, meta, text) {
+            const box = document.getElementById('m-ai-thread');
+            const d = document.createElement('div');
+            const isUser = role === 'user';
+            d.style.cssText = isUser
+                ? 'align-self:flex-end;max-width:85%;padding:8px 11px;border-radius:14px;background:var(--primary);color:#fff;font-size:12.5px;white-space:pre-line;'
+                : 'align-self:flex-start;max-width:88%;padding:8px 11px;border-radius:14px;background:var(--surface);border:1px solid var(--hairline);color:var(--body);font-size:12.5px;white-space:pre-line;';
+            d.innerHTML = `<div style="font-size:10px;opacity:0.78;font-weight:600;margin-bottom:2px">${escM(meta)}</div><div>${escM(text)}</div>`;
+            box.appendChild(d);
+            box.scrollTop = box.scrollHeight;
+            return d;
+        }
         async function sendMobileAi(preset) {
             const input = document.getElementById('m-ai-input');
             const msg = (preset !== undefined ? preset : input.value).trim();
             if (!msg) return;
             input.value = '';
             const btn = document.getElementById('m-ai-btn');
-            const out = document.getElementById('m-ai-out');
+            const nowStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+            addMobileBubble('user', `Bạn · ${nowStr}`, msg);
+            const pending = addMobileBubble('bot', 'AI Copilot', 'Đang xử lý...');
             btn.disabled = true;
             btn.textContent = '...';
-            out.style.display = 'block';
-            out.textContent = 'AI đang xử lý...';
             try {
-                const res = await postApi('/api/ai/chat', { message: msg });
+                const res = await postApi('/api/ai/chat', { message: msg, history: mAiHistory.slice(-6) });
                 if (res.status === 401) {
-                    out.textContent = 'Cần nhập API Key để AI điều khiển thiết bị.';
+                    pending.innerHTML = '<div style="font-size:10px;font-weight:600">Yêu cầu API Key</div><div>Cần nhập API Key để AI điều khiển thiết bị.</div>';
                     return;
                 }
                 const data = await res.json();
                 const acts = (data.executed_actions && data.executed_actions.length)
                     ? '\n✓ ' + data.executed_actions.join(' · ')
                     : '';
-                out.textContent = `[${data.source}]\n${data.reply}${acts}`;
+                const reply = data.reply || 'Đã xử lý xong.';
+                pending.innerHTML = `<div style="font-size:10px;opacity:0.78;font-weight:600;margin-bottom:2px">${escM(data.source || 'AI')} · ${nowStr}</div><div>${escM(reply + acts)}</div>`;
+                mAiHistory.push({ role: 'user', text: msg });
+                mAiHistory.push({ role: 'assistant', text: reply });
+                document.getElementById('m-ai-thread').scrollTop = document.getElementById('m-ai-thread').scrollHeight;
                 if (acts) sync();
             } catch (e) {
-                out.textContent = 'Không thể kết nối AI Copilot.';
+                pending.innerHTML = '<div>Không thể kết nối AI Copilot.</div>';
             } finally {
                 btn.disabled = false;
                 btn.textContent = 'Gửi';
