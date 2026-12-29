@@ -865,7 +865,75 @@ class SmartOfficeDesktopApp:
                 btn.configure(bg=c["surface_raised"], fg=c["ink"])
 
 
+def _attach_system_tray(root):
+    """Hide window to the Windows System Tray on Close (X) so alarms keep running."""
+    try:
+        import pystray
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None  # Graceful fallback if pystray/Pillow aren't installed
+
+    # Draw a crisp 64x64 blue badge icon in memory (no external .ico needed in .exe)
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((4, 4, 60, 60), fill=(0, 113, 227, 255))
+    draw.ellipse((18, 18, 46, 46), outline=(255, 255, 255, 255), width=5)
+    draw.ellipse((28, 28, 36, 36), fill=(255, 255, 255, 255))
+
+    notified_once = [False]
+
+    def show_window(icon=None, item=None):
+        def _restore():
+            root.deiconify()
+            root.state("normal")
+            root.lift()
+            root.focus_force()
+        root.after(0, _restore)
+
+    def quit_app(icon, item=None):
+        try:
+            icon.stop()
+        except Exception:
+            pass
+        root.after(0, root.destroy)
+
+    menu = pystray.Menu(
+        pystray.MenuItem("Mở Smart Office", show_window, default=True),
+        pystray.MenuItem("Thoát hẳn", quit_app),
+    )
+    tray_icon = pystray.Icon("SmartOfficeIoT", img, "Smart Office IoT", menu)
+    tray_icon.run_detached()
+
+    def on_close_button():
+        root.withdraw()
+        if not notified_once[0]:
+            notified_once[0] = True
+            try:
+                tray_icon.notify(
+                    "Ứng dụng đang chạy ngầm để nhận cảnh báo. Nhấp đúp biểu tượng để mở lại.",
+                    "Smart Office IoT",
+                )
+            except Exception:
+                pass
+
+    root.protocol("WM_DELETE_WINDOW", on_close_button)
+    return tray_icon
+
+
 if __name__ == "__main__":
+    import sys
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
     root = tk.Tk()
-    app = SmartOfficeDesktopApp(root)
+    app = SmartOfficeDesktopApp(root)  
+    _tray = _attach_system_tray(root)
     root.mainloop()
