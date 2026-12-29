@@ -186,6 +186,22 @@ class SmartOfficeApiClient:
         except Exception as e:
             return False, {"source": "Lỗi kết nối", "summary": str(e)}
 
+    def send_ai_chat(self, message: str, timeout: float = 12.0) -> tuple[bool, int, dict]:
+        data = json.dumps({"message": message}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.api_base}/api/ai/chat",
+            data=data,
+            headers=self._headers(json_body=True),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return True, resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return False, e.code, {"source": f"HTTP {e.code}", "reply": e.reason, "executed_actions": []}
+        except Exception as e:
+            return False, 0, {"source": "Lỗi kết nối", "reply": str(e), "executed_actions": []}
+
 
 class SmartOfficeDesktopApp:
     """User-focused Apple-style Desktop Companion for Smart Office IoT."""
@@ -278,24 +294,26 @@ class SmartOfficeDesktopApp:
         self.smart_left = tk.Frame(self.smart_bar)
         self.smart_left.pack(side="left", fill="x", expand=True)
         self.lbl_comfort = tk.Label(self.smart_left, text="Tiện nghi: --/100", font=("Segoe UI", 10, "bold"))
-        self.lbl_comfort.pack(side="left", padx=(0, 14))
-        self.lbl_power = tk.Label(self.smart_left, text="Công suất: -- W", font=("Segoe UI", 10))
-        self.lbl_power.pack(side="left", padx=(0, 14))
-        self.lbl_eco = tk.Label(self.smart_left, text="Eco Liên Phòng: --", font=("Segoe UI", 9))
+        self.lbl_comfort.pack(side="left", padx=(0, 12))
+        self.lbl_forecast = tk.Label(self.smart_left, text="Dự báo 5p: --", font=("Segoe UI", 9, "bold"))
+        self.lbl_forecast.pack(side="left", padx=(0, 12))
+        self.lbl_power = tk.Label(self.smart_left, text="Công suất: -- W", font=("Segoe UI", 9))
+        self.lbl_power.pack(side="left", padx=(0, 12))
+        self.lbl_eco = tk.Label(self.smart_left, text="Eco: --", font=("Segoe UI", 9))
         self.lbl_eco.pack(side="left")
 
         self.btn_ai = tk.Button(
-            self.smart_bar, text="AI Phân tích", font=("Segoe UI", 9, "bold"),
+            self.smart_bar, text="AI Copilot", font=("Segoe UI", 9, "bold"),
             relief="flat", bd=0, padx=14, pady=5, cursor="hand2",
-            command=self._run_ai_insights,
+            command=self._toggle_ai_box,
         )
         self.btn_ai.pack(side="right")
 
-        # Optional collapsible AI output drawer
+        # Optional collapsible AI Copilot Chat drawer
         self.ai_box = tk.Frame(self.main, padx=14, pady=10, highlightthickness=1)
         self.ai_head = tk.Frame(self.ai_box)
-        self.ai_head.pack(fill="x", pady=(0, 4))
-        self.ai_src_lbl = tk.Label(self.ai_head, text="Trợ lý AI Smart Office", font=("Segoe UI", 9, "bold"))
+        self.ai_head.pack(fill="x", pady=(0, 6))
+        self.ai_src_lbl = tk.Label(self.ai_head, text="AI Copilot — Ra lệnh & Hỏi đáp tiếng Việt", font=("Segoe UI", 9, "bold"))
         self.ai_src_lbl.pack(side="left")
         self.btn_ai_close = tk.Button(
             self.ai_head, text="Đóng", font=("Segoe UI", 8, "bold"),
@@ -303,7 +321,38 @@ class SmartOfficeDesktopApp:
             command=lambda: self.ai_box.pack_forget(),
         )
         self.btn_ai_close.pack(side="right")
-        self.ai_body_lbl = tk.Label(self.ai_box, text="", font=("Segoe UI", 9), justify="left", anchor="w", wraplength=900)
+
+        self.ai_input_row = tk.Frame(self.ai_box)
+        self.ai_input_row.pack(fill="x", pady=(0, 6))
+        self.ai_entry_var = tk.StringVar()
+        self.ai_entry = tk.Entry(self.ai_input_row, textvariable=self.ai_entry_var, font=("Segoe UI", 9), relief="flat")
+        self.ai_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 6))
+        self.ai_entry.bind("<Return>", lambda _e: self._send_ai_chat())
+        self.btn_ai_send = tk.Button(
+            self.ai_input_row, text="Gửi lệnh", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, padx=12, pady=4, cursor="hand2",
+            command=self._send_ai_chat,
+        )
+        self.btn_ai_send.pack(side="right")
+
+        self.ai_chips_row = tk.Frame(self.ai_box)
+        self.ai_chips_row.pack(fill="x", pady=(0, 6))
+        self.ai_chip_btns = []
+        for label, prompt in (
+            ("Chuẩn bị phòng họp", "Chuẩn bị phòng họp"),
+            ("Mở cửa đón khách", "Có khách đến, mở cửa giúp tôi"),
+            ("Rời phòng · Tiết kiệm điện", "Rời văn phòng, tiết kiệm điện"),
+            ("Dự báo nhiệt độ", "Dự báo nhiệt độ hiện tại thế nào?"),
+        ):
+            b = tk.Button(
+                self.ai_chips_row, text=label, font=("Segoe UI", 8),
+                relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
+                command=lambda p=prompt: self._send_ai_chat(p),
+            )
+            b.pack(side="left", padx=(0, 6))
+            self.ai_chip_btns.append(b)
+
+        self.ai_body_lbl = tk.Label(self.ai_box, text="Gõ lệnh tiếng Việt hoặc chọn kịch bản nhanh phía trên.", font=("Segoe UI", 9), justify="left", anchor="w", wraplength=900)
         self.ai_body_lbl.pack(fill="x")
 
         # 4. Two-Zone Side-by-Side Workspace (1 single frame!)
@@ -502,14 +551,21 @@ class SmartOfficeDesktopApp:
         self.smart_bar.configure(bg=c["surface"], highlightbackground=c["border"], highlightcolor=c["border"])
         self.smart_left.configure(bg=c["surface"])
         self.lbl_comfort.configure(bg=c["surface"], fg=c["ink"])
+        self.lbl_forecast.configure(bg=c["surface"], fg=c["primary"])
         self.lbl_power.configure(bg=c["surface"], fg=c["body"])
         self.lbl_eco.configure(bg=c["surface"], fg=c["muted"])
         self.btn_ai.configure(bg=c["primary"], fg=c["on_primary"])
 
         self.ai_box.configure(bg=c["surface"], highlightbackground=c["border"], highlightcolor=c["border"])
         self.ai_head.configure(bg=c["surface"])
+        self.ai_input_row.configure(bg=c["surface"])
+        self.ai_chips_row.configure(bg=c["surface"])
         self.ai_src_lbl.configure(bg=c["surface"], fg=c["primary"])
         self.btn_ai_close.configure(bg=c["surface_raised"], fg=c["ink"])
+        self.ai_entry.configure(bg=c["card"], fg=c["ink"], insertbackground=c["ink"])
+        self.btn_ai_send.configure(bg=c["primary"], fg=c["on_primary"])
+        for b in self.ai_chip_btns:
+            b.configure(bg=c["card"], fg=c["body"])
         self.ai_body_lbl.configure(bg=c["surface"], fg=c["body"])
 
         self.zones.configure(bg=c["bg"])
@@ -613,17 +669,38 @@ class SmartOfficeDesktopApp:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _run_ai_insights(self):
-        self.btn_ai.configure(state="disabled", text="Đang phân tích...")
-        self.ai_body_lbl.configure(text="Đang tổng hợp dữ liệu cảm biến, RFID và cảnh báo...")
-        self.ai_box.pack(fill="x", before=self.zones, pady=(0, 12))
+    def _toggle_ai_box(self):
+        if self.ai_box.winfo_ismapped():
+            self.ai_box.pack_forget()
+        else:
+            self.ai_box.pack(fill="x", before=self.zones, pady=(0, 12))
+            self.ai_entry.focus_set()
+
+    def _send_ai_chat(self, preset: str | None = None):
+        msg = (preset if preset is not None else self.ai_entry_var.get()).strip()
+        if not msg:
+            return
+        if preset is None:
+            self.ai_entry_var.set("")
+        if not self.ai_box.winfo_ismapped():
+            self.ai_box.pack(fill="x", before=self.zones, pady=(0, 12))
+        self.btn_ai_send.configure(state="disabled", text="Đang xử lý...")
+        self.ai_body_lbl.configure(text=f'Bạn: "{msg}"\nAI đang phân tích và thực thi...')
 
         def _worker():
-            ok, data = self.client.get_ai_insights()
+            ok, code, data = self.client.send_ai_chat(msg)
             def _done():
-                self.btn_ai.configure(state="normal", text="AI Phân tích")
-                self.ai_src_lbl.configure(text=f"Trợ lý AI · {data.get('source', 'Smart Analytics')}")
-                self.ai_body_lbl.configure(text=data.get("summary", "Không có dữ liệu."))
+                self.btn_ai_send.configure(state="normal", text="Gửi lệnh")
+                if not ok and code == 401:
+                    self.ai_body_lbl.configure(text="Lỗi 401: Cần nhập API Key đúng trong Cài đặt để AI điều khiển thiết bị.")
+                    return
+                self.ai_src_lbl.configure(text=f"AI Copilot · {data.get('source', 'Smart Office AI')}")
+                reply = data.get("reply", "Đã xử lý xong.")
+                acts = data.get("executed_actions") or []
+                if acts:
+                    reply = f"{reply}\n✓ Đã thực thi: {' · '.join(acts)}"
+                    self._poll_once()
+                self.ai_body_lbl.configure(text=reply)
             self.root.after(0, _done)
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -674,7 +751,7 @@ class SmartOfficeDesktopApp:
 
     def _schedule_poll(self):
         self._poll_once()
-        self.root.after(1500, self._schedule_poll)
+        self.root.after(2500, self._schedule_poll)
 
     def _poll_once(self):
         if self._poll_in_flight:
@@ -718,9 +795,15 @@ class SmartOfficeDesktopApp:
         if analytics:
             self.lbl_comfort.configure(text=f"Tiện nghi: {analytics.get('comfort_score', '--')}/100 ({analytics.get('comfort_label', '--')})")
             self.lbl_power.configure(text=f"Công suất: {analytics.get('power_watts', '--')} W")
+            fc = analytics.get("forecast") or {}
+            if fc.get("available"):
+                arrow = "↑" if fc.get("slope_per_min", 0) >= 0.15 else ("↓" if fc.get("slope_per_min", 0) <= -0.15 else "→")
+                self.lbl_forecast.configure(text=f"Dự báo 5p: {fc.get('predicted_5m')}°C {arrow}")
+            else:
+                self.lbl_forecast.configure(text="Dự báo 5p: Đang đo")
         if cross:
             eco_on = cross.get("eco_mode_enabled", False)
-            self.lbl_eco.configure(text=f"Eco Liên Phòng: {'Bật' if eco_on else 'Tắt'} ({cross.get('eco_saved_events', 0)} lần)")
+            self.lbl_eco.configure(text=f"Eco: {'Bật' if eco_on else 'Tắt'} ({cross.get('eco_saved_events', 0)})")
 
         # Zone 1
         occ = bool(z1.get("occupied", False))

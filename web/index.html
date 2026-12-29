@@ -269,6 +269,58 @@
             white-space: pre-line;
             color: var(--body);
         }
+        .ai-chat-row {
+            display: flex;
+            gap: 8px;
+            margin-top: 8px;
+        }
+        .ai-input {
+            flex: 1;
+            min-height: 34px;
+            border-radius: var(--radius-pill);
+            border: 1px solid var(--hairline);
+            background: var(--bg);
+            color: var(--ink);
+            font-family: var(--font-text);
+            font-size: 12.5px;
+            padding: 0 14px;
+        }
+        .ai-input:focus {
+            outline: 2px solid var(--primary);
+            outline-offset: 1px;
+        }
+        .ai-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+        .ai-chip {
+            border-radius: var(--radius-pill);
+            border: 1px solid var(--hairline);
+            background: var(--bg);
+            color: var(--body);
+            font-family: var(--font-text);
+            font-size: 11px;
+            font-weight: 500;
+            padding: 3px 10px;
+            cursor: pointer;
+        }
+        .ai-chip:hover { border-color: var(--primary); color: var(--primary); }
+        .ai-actions-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+        .ai-action-badge {
+            font-size: 11px;
+            font-weight: 600;
+            background: var(--badge-ok-bg);
+            color: var(--status-ok);
+            border-radius: var(--radius-pill);
+            padding: 2px 9px;
+        }
 
         /* 2-Zone Side-by-Side Workspace */
         .zones-grid {
@@ -652,22 +704,39 @@
         <section class="smart-strip" aria-label="Tự động liên phòng và Trợ lý AI">
             <div class="smart-metrics">
                 <span class="smart-pill">Tiện nghi: <strong id="ai-comfort">--/100</strong></span>
+                <span class="smart-pill">Dự báo 5p: <strong id="ai-forecast">--</strong></span>
                 <span class="smart-pill">Công suất: <strong id="ai-power">-- W</strong></span>
-                <span class="smart-pill">Eco Liên Phòng (Z1→Z2): <strong id="eco-status">Bật</strong></span>
-                <span id="eco-last" class="card-footnote" style="max-width:340px">Sẵn sàng tự tắt Đèn/Quạt khi phòng trống 30s</span>
+                <span class="smart-pill">Eco (Z1→Z2): <strong id="eco-status">Bật</strong></span>
+                <span id="eco-last" class="card-footnote" style="max-width:260px">Sẵn sàng tự tắt khi phòng trống 30s</span>
             </div>
             <div class="smart-actions">
                 <button type="button" id="btn-eco-toggle" onclick="toggleEcoMode()" class="btn-pill btn-subtle">Tắt Eco</button>
-                <button type="button" id="btn-ai-run" onclick="runAiInsights()" class="btn-pill btn-primary">AI Phân tích</button>
+                <button type="button" id="btn-ai-report" onclick="runShiftReport()" class="btn-pill btn-outline">Báo cáo ca</button>
+                <button type="button" id="btn-ai-run" onclick="toggleAiCopilot()" class="btn-pill btn-primary">AI Copilot</button>
             </div>
         </section>
 
         <section id="ai-drawer" class="ai-drawer" aria-live="polite">
             <div class="ai-drawer-head">
-                <span id="ai-source" class="ai-source">Trợ lý AI Smart Office</span>
-                <button type="button" onclick="document.getElementById('ai-drawer').classList.remove('is-visible')" class="btn-pill btn-subtle" style="min-height:24px;padding:2px 10px">Đóng</button>
+                <span id="ai-source" class="ai-source">AI Copilot Smart Office — Ra lệnh &amp; Hỏi đáp tiếng Việt</span>
+                <div style="display:flex;gap:6px">
+                    <button type="button" id="btn-ai-copy" onclick="copyAiText()" class="btn-pill btn-subtle" style="display:none;min-height:24px;padding:2px 10px">Sao chép</button>
+                    <button type="button" onclick="document.getElementById('ai-drawer').classList.remove('is-visible')" class="btn-pill btn-subtle" style="min-height:24px;padding:2px 10px">Đóng</button>
+                </div>
             </div>
-            <p id="ai-summary" class="ai-body"></p>
+            <form class="ai-chat-row" onsubmit="event.preventDefault(); sendAiChat();">
+                <input id="ai-input" class="ai-input" type="text" placeholder="Nhập lệnh tiếng Việt: vd. 'Chuẩn bị phòng họp', 'Bật quạt và tắt đèn', 'Hôm nay ai đã vào?'..." autocomplete="off">
+                <button type="submit" id="btn-ai-send" class="btn-pill btn-primary">Gửi lệnh</button>
+            </form>
+            <div class="ai-chips">
+                <button type="button" class="ai-chip" onclick="sendAiChat('Chuẩn bị phòng họp')">Chuẩn bị phòng họp</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Có khách đến, mở cửa giúp tôi')">Mở cửa đón khách</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Rời văn phòng, tiết kiệm điện')">Rời phòng · Tiết kiệm điện</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Hôm nay ai đã vào văn phòng?')">Hôm nay ai đã vào?</button>
+                <button type="button" class="ai-chip" onclick="sendAiChat('Dự báo nhiệt độ hiện tại thế nào?')">Dự báo nhiệt độ</button>
+            </div>
+            <div id="ai-actions-list" class="ai-actions-list"></div>
+            <p id="ai-summary" class="ai-body" style="margin-top:8px">Gõ yêu cầu hoặc chọn nhanh một kịch bản phía trên để AI Copilot điều khiển trực tiếp Wokwi và trả lời theo dữ liệu thực.</p>
         </section>
 
         <div class="zones-grid">
@@ -965,25 +1034,85 @@
             await sendRpc('setEcoMode', !ecoEnabled);
         }
 
-        async function runAiInsights() {
-            const btn = document.getElementById('btn-ai-run');
+        function toggleAiCopilot() {
+            const drawer = document.getElementById('ai-drawer');
+            drawer.classList.toggle('is-visible');
+            if (drawer.classList.contains('is-visible')) {
+                document.getElementById('ai-input').focus();
+            }
+        }
+
+        async function sendAiChat(presetText) {
+            const input = document.getElementById('ai-input');
+            const msg = (presetText !== undefined ? presetText : input.value).trim();
+            if (!msg) return;
+            input.value = '';
             const drawer = document.getElementById('ai-drawer');
             const bodyEl = document.getElementById('ai-summary');
             const srcEl = document.getElementById('ai-source');
-            btn.disabled = true;
-            btn.textContent = 'Đang phân tích...';
+            const actEl = document.getElementById('ai-actions-list');
+            const sendBtn = document.getElementById('btn-ai-send');
+            document.getElementById('btn-ai-copy').style.display = 'none';
             drawer.classList.add('is-visible');
-            bodyEl.textContent = 'Đang tổng hợp telemetry, nhật ký RFID và cảnh báo...';
+            sendBtn.disabled = true;
+            sendBtn.textContent = 'Đang xử lý...';
+            actEl.innerHTML = '';
+            bodyEl.textContent = `Bạn: "${msg}"\nAI đang phân tích và thực thi...`;
             try {
-                const res = await fetch('/api/ai/insights', { method: 'POST' });
+                const res = await postApi('/api/ai/chat', { message: msg });
+                if (res.status === 401) {
+                    bodyEl.textContent = 'Cần nhập API Key hợp lệ để AI thực thi lệnh điều khiển thiết bị.';
+                    return;
+                }
                 const data = await res.json();
-                srcEl.textContent = 'Trợ lý AI · ' + (data.source || 'Smart Analytics');
-                bodyEl.textContent = data.summary || 'Không có dữ liệu.';
+                srcEl.textContent = 'AI Copilot · ' + (data.source || 'Smart Office AI');
+                bodyEl.textContent = data.reply || 'Đã xử lý xong.';
+                if (data.executed_actions && data.executed_actions.length > 0) {
+                    actEl.innerHTML = data.executed_actions.map(a => `<span class="ai-action-badge">✓ ${escapeHtml(a)}</span>`).join('');
+                    fetchData();
+                }
             } catch (e) {
-                bodyEl.textContent = 'Không thể kết nối máy chủ AI.';
+                bodyEl.textContent = 'Không thể kết nối AI Copilot.';
+            } finally {
+                sendBtn.disabled = false;
+                sendBtn.textContent = 'Gửi lệnh';
+            }
+        }
+
+        async function runShiftReport() {
+            const btn = document.getElementById('btn-ai-report');
+            const drawer = document.getElementById('ai-drawer');
+            const bodyEl = document.getElementById('ai-summary');
+            const srcEl = document.getElementById('ai-source');
+            const actEl = document.getElementById('ai-actions-list');
+            const copyBtn = document.getElementById('btn-ai-copy');
+            btn.disabled = true;
+            btn.textContent = 'Đang tạo...';
+            drawer.classList.add('is-visible');
+            actEl.innerHTML = '';
+            bodyEl.textContent = 'Đang tổng hợp báo cáo vận hành ca làm việc từ cơ sở dữ liệu...';
+            try {
+                const res = await fetch('/api/ai/report', { method: 'POST' });
+                const data = await res.json();
+                srcEl.textContent = 'Báo cáo Ca · ' + (data.source || 'AI Report');
+                bodyEl.textContent = data.report_text || 'Không có dữ liệu.';
+                copyBtn.style.display = 'inline-flex';
+            } catch (e) {
+                bodyEl.textContent = 'Không thể tạo báo cáo ca.';
             } finally {
                 btn.disabled = false;
-                btn.textContent = 'AI Phân tích';
+                btn.textContent = 'Báo cáo ca';
+            }
+        }
+
+        function copyAiText() {
+            const txt = document.getElementById('ai-summary').textContent || '';
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(txt).then(() => {
+                    const btn = document.getElementById('btn-ai-copy');
+                    btn.textContent = 'Đã sao chép';
+                    setTimeout(() => { btn.textContent = 'Sao chép'; }, 1500);
+                });
             }
         }
 
@@ -1011,6 +1140,15 @@
                     const a = data.analytics;
                     document.getElementById('ai-comfort').textContent = `${a.comfort_score}/100 (${a.comfort_label})`;
                     document.getElementById('ai-power').textContent = `${a.power_watts} W`;
+                    const fc = a.forecast;
+                    const fcEl = document.getElementById('ai-forecast');
+                    if (fc && fc.available) {
+                        const arrow = fc.slope_per_min >= 0.15 ? '↑' : (fc.slope_per_min <= -0.15 ? '↓' : '→');
+                        const eta = (fc.minutes_to_overheat !== null && fc.minutes_to_overheat > 0) ? ` · !35°C ~${fc.minutes_to_overheat}p` : '';
+                        fcEl.textContent = `${fc.predicted_5m}°C ${arrow}${eta}`;
+                    } else {
+                        fcEl.textContent = 'Đang thu thập';
+                    }
                 }
                 if (data.cross_zone) {
                     const cz = data.cross_zone;
@@ -1101,7 +1239,8 @@
             } catch (e) {}
         }
 
-        setInterval(fetchData, 1000);
+        setInterval(() => { if (!document.hidden) fetchData(); }, 2500);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchData(); });
         fetchData();
     </script>
 </body>

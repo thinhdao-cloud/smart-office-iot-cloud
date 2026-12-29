@@ -30,7 +30,7 @@ Future<void> main() async {
   runApp(const SmartOfficeMobileApp());
 }
 
-class _ApplePalette {
+class ApplePalette {
   final Color bg;
   final Color surface;
   final Color surfaceRaised;
@@ -46,7 +46,7 @@ class _ApplePalette {
   final Color alarmBg;
   final Color alarmBorder;
 
-  const _ApplePalette({
+  const ApplePalette({
     required this.bg,
     required this.surface,
     required this.surfaceRaised,
@@ -63,7 +63,7 @@ class _ApplePalette {
     required this.alarmBorder,
   });
 
-  static const light = _ApplePalette(
+  static const light = ApplePalette(
     bg: Color(0xFFFFFFFF),
     surface: Color(0xFFF5F5F7),
     surfaceRaised: Color(0xFFEBEBED),
@@ -80,7 +80,7 @@ class _ApplePalette {
     alarmBorder: Color(0xFFF2B8B5),
   );
 
-  static const dark = _ApplePalette(
+  static const dark = ApplePalette(
     bg: Color(0xFF090F16),
     surface: Color(0xFF181D24),
     surfaceRaised: Color(0xFF242930),
@@ -110,7 +110,7 @@ class _SmartOfficeMobileAppState extends State<SmartOfficeMobileApp> {
 
   @override
   Widget build(BuildContext context) {
-    final p = isDark ? _ApplePalette.dark : _ApplePalette.light;
+    final p = isDark ? ApplePalette.dark : ApplePalette.light;
     return MaterialApp(
       title: 'Smart Office — Nhân viên',
       debugShowCheckedModeBanner: false,
@@ -134,7 +134,7 @@ class _SmartOfficeMobileAppState extends State<SmartOfficeMobileApp> {
 
 class MobileDashboardScreen extends StatefulWidget {
   final bool isDark;
-  final _ApplePalette palette;
+  final ApplePalette palette;
   final VoidCallback onToggleTheme;
 
   const MobileDashboardScreen({
@@ -160,28 +160,32 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
   String lastEmployee = 'Chưa có';
   String lastSync = 'Đang kết nối...';
   bool connected = false;
+  int _consecutiveFailures = 0;
 
   int comfortScore = 0;
   String comfortLabel = '--';
   int powerWatts = 0;
   bool ecoEnabled = true;
   int ecoSaved = 0;
+  String forecastText = 'Đang đo';
 
   bool aiLoading = false;
   String? aiSource;
   String? aiSummary;
+  List<String> aiExecuted = [];
+  final TextEditingController _aiInputCtrl = TextEditingController();
 
   List<dynamic> activeAlarms = [];
   Timer? _timer;
 
-  _ApplePalette get p => widget.palette;
+  ApplePalette get p => widget.palette;
 
   @override
   void initState() {
     super.initState();
     _fetchTelemetry();
     _timer = Timer.periodic(
-      const Duration(seconds: 2),
+      const Duration(seconds: 3),
       (_) => _fetchTelemetry(),
     );
   }
@@ -189,6 +193,7 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _aiInputCtrl.dispose();
     super.dispose();
   }
 
@@ -203,7 +208,7 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
     try {
       final res = await http
           .get(Uri.parse('$serverUrl/api/telemetry/latest'))
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 8));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         final z1 = (data['live']?['zone1'] ?? {}) as Map<String, dynamic>;
@@ -214,6 +219,7 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
 
         if (!mounted) return;
         setState(() {
+          _consecutiveFailures = 0;
           connected = true;
           temp = (z2['temperature'] ?? 0).toDouble();
           hum = (z2['humidity'] ?? 0).toDouble();
@@ -235,6 +241,14 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
             comfortScore = (analytics['comfort_score'] ?? 0).toInt();
             comfortLabel = (analytics['comfort_label'] ?? '--').toString();
             powerWatts = (analytics['power_watts'] ?? 0).toInt();
+            final fc = (analytics['forecast'] ?? {}) as Map<String, dynamic>;
+            if (fc['available'] == true) {
+              final slope = (fc['slope_per_min'] ?? 0).toDouble();
+              final arrow = slope >= 0.15 ? '↑' : (slope <= -0.15 ? '↓' : '→');
+              forecastText = '${fc['predicted_5m']}°C $arrow';
+            } else {
+              forecastText = 'Đang đo';
+            }
           }
           if (cross.isNotEmpty) {
             ecoEnabled = cross['eco_mode_enabled'] == true;
@@ -242,13 +256,23 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           }
           activeAlarms = alarms;
         });
+      } else {
+        _consecutiveFailures++;
+        if (_consecutiveFailures >= 3 && mounted) {
+          setState(() {
+            connected = false;
+            lastSync = 'HTTP ${res.statusCode}';
+          });
+        }
       }
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        connected = false;
-        lastSync = 'Mất kết nối';
-      });
+      _consecutiveFailures++;
+      if (_consecutiveFailures >= 3 && mounted) {
+        setState(() {
+          connected = false;
+          lastSync = 'Mất kết nối';
+        });
+      }
     }
   }
 
@@ -281,28 +305,55 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
     } catch (_) {}
   }
 
-  Future<void> _runAiInsights() async {
+  Future<void> _sendAiChat([String? preset]) async {
+    final msg = (preset ?? _aiInputCtrl.text).trim();
+    if (msg.isEmpty) return;
+    if (preset == null) _aiInputCtrl.clear();
     setState(() {
       aiLoading = true;
-      aiSummary = 'Đang phân tích dữ liệu phòng họp & văn phòng...';
+      aiExecuted = [];
+      aiSummary = 'AI đang xử lý: "$msg"...';
     });
     try {
       final res = await http
-          .post(Uri.parse('$serverUrl/api/ai/insights'))
+          .post(
+            Uri.parse('$serverUrl/api/ai/chat'),
+            headers: _headers(jsonBody: true),
+            body: jsonEncode({'message': msg}),
+          )
           .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      if (res.statusCode == 401) {
+        setState(() {
+          aiSource = 'Yêu cầu xác thực';
+          aiSummary = 'Cần nhập API Key đúng trong mục Cài đặt để AI điều khiển thiết bị.';
+        });
+        return;
+      }
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
-        if (!mounted) return;
+        final acts = ((data['executed_actions'] ?? []) as List<dynamic>)
+            .map((e) => e.toString())
+            .toList();
         setState(() {
-          aiSource = (data['source'] ?? 'Smart Analytics').toString();
-          aiSummary = (data['summary'] ?? 'Không có dữ liệu.').toString();
+          aiSource = (data['source'] ?? 'Smart Office AI').toString();
+          aiSummary = (data['reply'] ?? 'Đã xử lý xong.').toString();
+          aiExecuted = acts;
+        });
+        if (acts.isNotEmpty) await _fetchTelemetry();
+      } else {
+        setState(() {
+          aiSource = 'HTTP ${res.statusCode}';
+          aiSummary = res.statusCode == 404
+              ? 'Server hiện tại chưa có API /api/ai/chat (cần merge lên main cho Render hoặc đổi URL sang http://localhost:8000).'
+              : 'Lỗi máy chủ (HTTP ${res.statusCode}).';
         });
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         aiSource = 'Lỗi';
-        aiSummary = 'Không thể kết nối Trợ lý AI: $e';
+        aiSummary = 'Không thể kết nối AI Copilot: $e';
       });
     } finally {
       if (mounted) setState(() => aiLoading = false);
@@ -731,31 +782,47 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            'AI COPILOT & DỰ BÁO NHIỆT ĐỘ',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: p.primary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Tiện nghi: $comfortScore/100 ($comfortLabel) · Dự báo 5p: $forecastText',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.ink),
+          ),
+          Text(
+            'Công suất: ${powerWatts}W · Eco: ${ecoEnabled ? 'Bật ($ecoSaved lần)' : 'Đang tắt'}',
+            style: TextStyle(fontSize: 12, color: p.muted),
+          ),
+          const SizedBox(height: 10),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'TRỢ LÝ AI & ECO LIÊN PHÒNG',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: p.primary,
-                      ),
+                child: TextField(
+                  controller: _aiInputCtrl,
+                  style: TextStyle(color: p.ink, fontSize: 13),
+                  onSubmitted: (_) => _sendAiChat(),
+                  decoration: InputDecoration(
+                    hintText: 'Ra lệnh: "Bật quạt", "Mở cửa", "Chuẩn bị họp"...',
+                    hintStyle: TextStyle(color: p.muted, fontSize: 12),
+                    filled: true,
+                    fillColor: p.card,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: BorderSide(color: p.border),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Tiện nghi: $comfortScore/100 ($comfortLabel) · ${powerWatts}W',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.ink),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(999),
+                      borderSide: BorderSide(color: p.border),
                     ),
-                    Text(
-                      'Eco Liên Phòng: ${ecoEnabled ? 'Bật ($ecoSaved lần tiết kiệm)' : 'Đang tắt'}',
-                      style: TextStyle(fontSize: 12, color: p.muted),
-                    ),
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -765,12 +832,23 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
                   shape: const StadiumBorder(),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 ),
-                onPressed: aiLoading ? null : _runAiInsights,
+                onPressed: aiLoading ? null : () => _sendAiChat(),
                 child: Text(
-                  aiLoading ? 'Đang chạy...' : 'AI Phân tích',
+                  aiLoading ? '...' : 'Gửi',
                   style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _aiChip('Chuẩn bị phòng họp', 'Chuẩn bị phòng họp'),
+              _aiChip('Mở cửa đón khách', 'Có khách đến, mở cửa giúp tôi'),
+              _aiChip('Rời phòng', 'Rời văn phòng, tiết kiệm điện'),
+              _aiChip('Dự báo nhiệt', 'Dự báo nhiệt độ hiện tại thế nào?'),
             ],
           ),
           if (aiSummary != null) ...[
@@ -791,7 +869,27 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
                       aiSource!,
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.primary),
                     ),
-                  const SizedBox(height: 4),
+                  if (aiExecuted.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: aiExecuted
+                          .map((a) => Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: p.ok.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '✓ $a',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.ok),
+                                ),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
                   Text(
                     aiSummary!,
                     style: TextStyle(fontSize: 13, height: 1.45, color: p.body),
@@ -801,6 +899,21 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _aiChip(String label, String prompt) {
+    return GestureDetector(
+      onTap: aiLoading ? null : () => _sendAiChat(prompt),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: p.card,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: p.border),
+        ),
+        child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: p.body)),
       ),
     );
   }
