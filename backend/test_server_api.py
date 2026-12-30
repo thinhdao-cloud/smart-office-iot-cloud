@@ -150,6 +150,30 @@ class TestBackendServerApi(unittest.TestCase):
         self.assertIn("report_text", rep)
         self.assertIn("metrics", rep)
 
+    def test_fire_failsafe_unlock_and_safety_over_eco(self):
+        # 1. Tier 2 Fire Hazard (>55°C) must unlock Zone 1 door and cut Zone 2 lights
+        self.server.rule_cooldowns["temp"] = 0
+        self.server.live_state["zone1"]["door"] = "LOCKED"
+        self.server.live_state["zone2"]["light"] = True
+        with patch.object(self.server.mqtt_client, "publish") as mock_pub:
+            self.server.evaluate_rule_engine("zone2_workspace", {"temperature": 62.0})
+            self.assertEqual(self.server.live_state["zone1"]["door"], "UNLOCKED")
+            self.assertFalse(self.server.live_state["zone2"]["light"])
+            self.assertTrue(self.server.live_state["zone2"]["fan"])
+            self.assertTrue(mock_pub.called)
+
+        # 2. Safety > Eco: when vacant & temperature > 35°C, Eco must NOT turn off cooling fan
+        self.server.cross_zone_state["eco_mode_enabled"] = True
+        self.server.cross_zone_state["eco_triggered"] = False
+        self.server.cross_zone_state["vacant_since"] = 0.0
+        self.server.live_state["zone2"]["temperature"] = 45.0
+        self.server.live_state["zone2"]["fan"] = True
+        self.server.live_state["zone2"]["light"] = True
+        with patch.object(self.server.mqtt_client, "publish"):
+            self.server.evaluate_cross_zone_eco(occupied=False, now=100.0)
+        self.assertTrue(self.server.live_state["zone2"]["fan"])
+        self.assertFalse(self.server.live_state["zone2"]["light"])
+
 
 if __name__ == "__main__":
     unittest.main()

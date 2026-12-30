@@ -816,7 +816,10 @@
                                 <p class="card-label">Cửa ra vào (RFID · Servo)</p>
                                 <p class="card-module">MFRC522 · OLED · Servo</p>
                             </div>
-                            <button type="button" onclick="sendRpc('unlockDoor', true)" class="btn-pill btn-primary" style="min-height:26px;padding:3px 10px;font-size:11px">Mở cửa (4s)</button>
+                            <div class="segmented segmented--auto" role="group" aria-label="Điều khiển khóa cửa">
+                                <button type="button" id="btn-door-unlock" class="seg-btn" style="padding:3px 9px;font-size:11px" onclick="sendRpc('unlockDoor', true)">Mở cửa</button>
+                                <button type="button" id="btn-door-lock" class="seg-btn is-active" style="padding:3px 9px;font-size:11px" onclick="sendRpc('lockDoor', true)">Khóa cửa</button>
+                            </div>
                         </div>
                         <p id="val-door" class="metric-value metric-value--sm">Đã khóa</p>
                         <p id="val-last-emp" class="card-footnote">Gần nhất: Chưa có</p>
@@ -1064,6 +1067,15 @@
         }
 
         async function sendRpc(method, params) {
+            if (method === 'unlockDoor' || method === 'lockDoor') {
+                const isUnlock = method === 'unlockDoor';
+                const doorEl = document.getElementById('val-door');
+                if (doorEl) {
+                    doorEl.textContent = isUnlock ? 'Đang mở khóa' : 'Đã khóa';
+                    doorEl.className = 'metric-value metric-value--sm ' + (isUnlock ? 'is-blue' : '');
+                }
+                setSegActive(['btn-door-unlock', 'btn-door-lock'], isUnlock ? 'btn-door-unlock' : 'btn-door-lock');
+            }
             await postApi('/api/rpc', { method, params });
             fetchData();
         }
@@ -1257,6 +1269,7 @@
                 const unlocked = z1.door === 'UNLOCKED';
                 doorEl.textContent = unlocked ? 'Đang mở khóa' : 'Đã khóa';
                 doorEl.className = 'metric-value metric-value--sm ' + (unlocked ? 'is-blue' : '');
+                setSegActive(['btn-door-unlock', 'btn-door-lock'], unlocked ? 'btn-door-unlock' : 'btn-door-lock');
 
                 const lastEmp = z1.last_employee && z1.last_employee !== 'None'
                     ? `${z1.last_employee} (${z1.last_badge})`

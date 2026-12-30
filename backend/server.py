@@ -304,7 +304,23 @@ def evaluate_cross_zone_eco(occupied: bool, now: float):
     elapsed = now - cross_zone_state["vacant_since"]
     timeout_s = cross_zone_state["vacant_timeout_seconds"]
     z2 = live_state["zone2"]
+    is_overheat = float(z2.get("temperature", 0.0)) > 35.0
+
+    # Safety > Eco: never cut emergency cooling fan when Zone 2 is overheated (> 35°C)
     if elapsed >= timeout_s and not cross_zone_state["eco_triggered"] and (z2["fan"] or z2["light"]):
+        if is_overheat:
+            if z2["light"]:
+                cross_zone_state["eco_triggered"] = True
+                cross_zone_state["eco_saved_events"] += 1
+                z2["auto_light"] = False
+                z2["auto_mode"] = False
+                z2["light"] = False
+                mqtt_client.publish(TOPIC_RPC_PUB, json.dumps({"method": "setLight", "params": False}), qos=1)
+                cross_zone_state["last_action"] = f"{now_hhmmss} — Phòng trống nhưng quá nhiệt (>35°C) → Chỉ tắt Đèn, giữ Quạt an toàn"
+            else:
+                cross_zone_state["last_action"] = f"{now_hhmmss} — Safety > Eco: Giữ Quạt làm mát do nhiệt độ >35°C"
+            return
+
         cross_zone_state["eco_triggered"] = True
         cross_zone_state["eco_saved_events"] += 1
         z2["auto_fan"] = False
@@ -445,7 +461,35 @@ def evaluate_rule_engine(node: str, payload: dict):
                     f"Phát hiện nhiệt độ tăng đột biến +{delta:.1f}°C trong 30 giây ({temp:.1f}°C)!"
                 )
 
-        if temp > 35.0 and (now - rule_cooldowns["temp"] > 20):
+        # Tier 2 Fire Hazard (> 55.0°C): Fail-Safe Unlock Exit Door + Cut Non-Essential Lights + Cooling
+        if temp > 55.0 and (now - rule_cooldowns["temp"] > 20):
+            rule_cooldowns["temp"] = now
+            live_state["zone2"]["fan"] = True
+            live_state["zone2"]["auto_fan"] = True
+            live_state["zone2"]["light"] = False
+            live_state["zone2"]["auto_light"] = False
+            live_state["zone2"]["auto_mode"] = False
+            live_state["zone1"]["door"] = "UNLOCKED"
+            live_state["zone1"]["last_badge"] = "FIRE_EXIT"
+            live_state["zone1"]["last_employee"] = "Mở thoát hiểm tự động (>55°C)"
+            live_state["zone1"]["last_access"] = "GRANTED"
+            db_ts = db_timestamp()
+            with get_db() as c:
+                c.execute(
+                    '''INSERT INTO access_logs (timestamp, badge_id, employee_name, access_status, door_state)
+                       VALUES (?, ?, ?, ?, ?)''',
+                    (db_ts, "FIRE_EXIT", "Mở thoát hiểm tự động (>55°C)", "GRANTED", "UNLOCKED"),
+                )
+            mqtt_client.publish(TOPIC_RPC_PUB, json.dumps({"method": "unlockDoor", "params": True}), qos=1, retain=False)
+            mqtt_client.publish(TOPIC_RPC_PUB, json.dumps({"method": "setLight", "params": False}), qos=1, retain=True)
+            mqtt_client.publish(TOPIC_RPC_PUB, json.dumps({"method": "setAutoFan", "params": True}), qos=1, retain=True)
+            trigger_alarm(
+                "CRITICAL",
+                "FIRE FAIL-SAFE",
+                f"NGUY CƠ HỎA HOẠN ({temp:.1f}°C > 55°C)! Tự động mở cửa thoát hiểm Zone 1, ngắt đèn & bật làm mát khẩn cấp."
+            )
+        # Tier 1 Overheat Hazard (35.0°C - 55.0°C): Force Emergency Fan Cooling
+        elif temp > 35.0 and (now - rule_cooldowns["temp"] > 20):
             rule_cooldowns["temp"] = now
             live_state["zone2"]["fan"] = True
             live_state["zone2"]["auto_fan"] = True
@@ -602,6 +646,24 @@ def execute_rpc_action(method: str, params: bool) -> dict:
         # retain=False so ESP32 does not re-unlock on reconnect!
         mqtt_client.publish(TOPIC_RPC_PUB, payload, qos=1, retain=False)
         return {"status": "door_unlock_sent", "command": {"method": method, "params": params}}
+
+    if method == "lockDoor":
+        db_ts = db_timestamp()
+        now_str = short_time(db_ts)
+        live_state["zone1"]["door"] = "LOCKED"
+        live_state["zone1"]["last_badge"] = "REMOTE_LOCK"
+        live_state["zone1"]["last_employee"] = "Khóa cửa từ xa (Admin/App)"
+        live_state["zone1"]["last_access"] = "GRANTED"
+        live_state["zone1"]["updated_at"] = now_str
+        with get_db() as c:
+            c.execute(
+                '''INSERT INTO access_logs (timestamp, badge_id, employee_name, access_status, door_state)
+                   VALUES (?, ?, ?, ?, ?)''',
+                (db_ts, "REMOTE_LOCK", "Khóa cửa từ xa (Admin/App)", "GRANTED", "LOCKED"),
+            )
+        payload = json.dumps({"method": "lockDoor", "params": True})
+        mqtt_client.publish(TOPIC_RPC_PUB, payload, qos=1, retain=False)
+        return {"status": "door_lock_sent", "command": {"method": method, "params": params}}
 
     if method == "setFan":
         live_state["zone2"]["auto_fan"] = False
@@ -789,8 +851,7 @@ def export_attendance_csv():
 # =====================================================================
 @app.get("/", response_class=HTMLResponse)
 def serve_dashboard():
-    return r"""
-<!DOCTYPE html>
+    return """<!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
@@ -1608,7 +1669,10 @@ def serve_dashboard():
                                 <p class="card-label">Cửa ra vào (RFID · Servo)</p>
                                 <p class="card-module">MFRC522 · OLED · Servo</p>
                             </div>
-                            <button type="button" onclick="sendRpc('unlockDoor', true)" class="btn-pill btn-primary" style="min-height:26px;padding:3px 10px;font-size:11px">Mở cửa (4s)</button>
+                            <div class="segmented segmented--auto" role="group" aria-label="Điều khiển khóa cửa">
+                                <button type="button" id="btn-door-unlock" class="seg-btn" style="padding:3px 9px;font-size:11px" onclick="sendRpc('unlockDoor', true)">Mở cửa</button>
+                                <button type="button" id="btn-door-lock" class="seg-btn is-active" style="padding:3px 9px;font-size:11px" onclick="sendRpc('lockDoor', true)">Khóa cửa</button>
+                            </div>
                         </div>
                         <p id="val-door" class="metric-value metric-value--sm">Đã khóa</p>
                         <p id="val-last-emp" class="card-footnote">Gần nhất: Chưa có</p>
@@ -1856,6 +1920,15 @@ def serve_dashboard():
         }
 
         async function sendRpc(method, params) {
+            if (method === 'unlockDoor' || method === 'lockDoor') {
+                const isUnlock = method === 'unlockDoor';
+                const doorEl = document.getElementById('val-door');
+                if (doorEl) {
+                    doorEl.textContent = isUnlock ? 'Đang mở khóa' : 'Đã khóa';
+                    doorEl.className = 'metric-value metric-value--sm ' + (isUnlock ? 'is-blue' : '');
+                }
+                setSegActive(['btn-door-unlock', 'btn-door-lock'], isUnlock ? 'btn-door-unlock' : 'btn-door-lock');
+            }
             await postApi('/api/rpc', { method, params });
             fetchData();
         }
@@ -2049,6 +2122,7 @@ def serve_dashboard():
                 const unlocked = z1.door === 'UNLOCKED';
                 doorEl.textContent = unlocked ? 'Đang mở khóa' : 'Đã khóa';
                 doorEl.className = 'metric-value metric-value--sm ' + (unlocked ? 'is-blue' : '');
+                setSegActive(['btn-door-unlock', 'btn-door-lock'], unlocked ? 'btn-door-unlock' : 'btn-door-lock');
 
                 const lastEmp = z1.last_employee && z1.last_employee !== 'None'
                     ? `${z1.last_employee} (${z1.last_badge})`
@@ -2126,8 +2200,7 @@ def serve_dashboard():
 
 @app.get("/mobile", response_class=HTMLResponse)
 def serve_mobile_app():
-    return r"""
-<!DOCTYPE html>
+    return """<!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
@@ -2459,9 +2532,14 @@ def serve_mobile_app():
                 </div>
             </div>
 
-            <button type="button" onclick="rpc('unlockDoor', true)" class="ctrl-btn primary" style="min-height:44px;font-size:14px">
-                Mở khóa cửa từ xa (4 giây)
-            </button>
+            <div class="grid-2">
+                <button type="button" id="m-btn-unlock" onclick="rpc('unlockDoor', true)" class="ctrl-btn secondary" style="min-height:44px;font-size:14px">
+                    Mở cửa (4s)
+                </button>
+                <button type="button" id="m-btn-lock" onclick="rpc('lockDoor', true)" class="ctrl-btn primary" style="min-height:44px;font-size:14px">
+                    Khóa cửa ngay
+                </button>
+            </div>
         </section>
 
         <!-- SMART AI COPILOT -->
@@ -2577,7 +2655,22 @@ def serve_mobile_app():
             }
             return res;
         }
+        function updateDoorButtons(unlocked) {
+            const uBtn = document.getElementById('m-btn-unlock');
+            const lBtn = document.getElementById('m-btn-lock');
+            const dEl = document.getElementById('m-door');
+            if (uBtn && lBtn) {
+                uBtn.className = 'ctrl-btn ' + (unlocked ? 'primary' : 'secondary');
+                lBtn.className = 'ctrl-btn ' + (unlocked ? 'secondary' : 'primary');
+            }
+            if (dEl) {
+                dEl.textContent = 'Cửa: ' + (unlocked ? 'Đang mở' : 'Đã khóa');
+                dEl.className = 'k-sub ' + (unlocked ? 'is-blue' : '');
+            }
+        }
         async function rpc(method, params) {
+            if (method === 'unlockDoor') updateDoorButtons(true);
+            else if (method === 'lockDoor') updateDoorButtons(false);
             await postApi('/api/rpc', { method, params });
             sync();
         }
@@ -2658,7 +2751,7 @@ def serve_mobile_app():
                 const pirEl = document.getElementById('m-pir');
                 pirEl.textContent = z1.occupied ? 'Có người' : 'Phòng trống';
                 pirEl.className = 'k-val ' + (z1.occupied ? 'is-warm' : 'is-ok');
-                document.getElementById('m-door').textContent = 'Cửa: ' + (z1.door === 'UNLOCKED' ? 'Đang mở' : 'Đã khóa');
+                updateDoorButtons(z1.door === 'UNLOCKED');
                 document.getElementById('m-badge').textContent = z1.last_employee && z1.last_employee !== 'None' ? z1.last_employee : 'Chưa có';
 
                 const af = z2.auto_fan !== undefined ? z2.auto_fan : z2.auto_mode;

@@ -406,12 +406,20 @@ class SmartOfficeDesktopApp:
         self.lbl_last_emp = tk.Label(self.card_door, text="Quẹt gần nhất: Chưa có", font=("Segoe UI", 9), anchor="w")
         self.lbl_last_emp.pack(fill="x", pady=(0, 10))
 
+        self.door_btns = tk.Frame(self.card_door)
+        self.door_btns.pack(fill="x")
         self.btn_unlock = tk.Button(
-            self.card_door, text="Mở khóa cửa từ xa (4 giây)", font=("Segoe UI", 10, "bold"),
+            self.door_btns, text="Mở cửa (4s)", font=("Segoe UI", 9, "bold"),
             relief="flat", bd=0, pady=8, cursor="hand2",
             command=lambda: self._send_rpc("unlockDoor", True),
         )
-        self.btn_unlock.pack(fill="x")
+        self.btn_unlock.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.btn_lock = tk.Button(
+            self.door_btns, text="Khóa cửa ngay", font=("Segoe UI", 9, "bold"),
+            relief="flat", bd=0, pady=8, cursor="hand2",
+            command=lambda: self._send_rpc("lockDoor", True),
+        )
+        self.btn_lock.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
         # Zone 1 Card: After-hours Security status + quick toggle
         self.card_sec = tk.Frame(self.z1_panel, padx=12, pady=10, highlightthickness=1)
@@ -616,12 +624,12 @@ class SmartOfficeDesktopApp:
         self.lbl_fan_v.configure(bg=c["card"], fg=c["ink"])
         self.lbl_light_v.configure(bg=c["card"], fg=c["ink"])
 
-        for frame in (self.sec_top, self.sec_btns, self.fan_top, self.fan_btns, self.light_top, self.light_btns):
+        for frame in (self.door_btns, self.sec_top, self.sec_btns, self.fan_top, self.fan_btns, self.light_top, self.light_btns):
             frame.configure(bg=c["card"])
 
-        self.btn_unlock.configure(bg=c["primary"], fg=c["on_primary"])
-        for btn in (self.btn_arm, self.btn_disarm, self.btn_fan_on, self.btn_fan_off, self.btn_fan_auto, self.btn_light_on, self.btn_light_off, self.btn_light_auto):
+        for btn in (self.btn_unlock, self.btn_lock, self.btn_arm, self.btn_disarm, self.btn_fan_on, self.btn_fan_off, self.btn_fan_auto, self.btn_light_on, self.btn_light_off, self.btn_light_auto):
             btn.configure(bg=c["surface_raised"], fg=c["ink"])
+        self.btn_lock.configure(bg=c["primary"], fg=c["on_primary"])
 
         self.status_bar.configure(bg=c["bg"], fg=c["muted"])
         if self._latest_data:
@@ -652,13 +660,29 @@ class SmartOfficeDesktopApp:
                 pass
 
     def _send_rpc(self, method: str, params):
-        self.status_bar.configure(text=f"Đang gửi lệnh {method}...")
+        c = self.c
+        if method == "unlockDoor":
+            self.lbl_door_v.configure(text="Đang mở khóa", fg=c["primary"])
+            self.btn_unlock.configure(bg=c["primary"], fg=c["on_primary"])
+            self.btn_lock.configure(bg=c["surface_raised"], fg=c["ink"])
+            self.status_bar.configure(text="Đang gửi lệnh mở cửa (4 giây)...")
+        elif method == "lockDoor":
+            self.lbl_door_v.configure(text="Đã khóa", fg=c["ink"])
+            self.btn_unlock.configure(bg=c["surface_raised"], fg=c["ink"])
+            self.btn_lock.configure(bg=c["primary"], fg=c["on_primary"])
+            self.status_bar.configure(text="Đang gửi lệnh khóa cửa ngay...")
+        else:
+            self.status_bar.configure(text=f"Đang gửi lệnh {method}...")
 
         def _worker():
             ok, code, msg = self.client.send_rpc(method, params)
             def _done():
                 if ok:
-                    self.status_bar.configure(text=f"Đã gửi lệnh thành công: {method}")
+                    done_msg = {
+                        "unlockDoor": "Đã mở khóa cửa (tự khóa sau 4 giây).",
+                        "lockDoor": "Đã khóa cửa Zone 1 ngay lập tức.",
+                    }.get(method, f"Đã gửi lệnh thành công: {method}")
+                    self.status_bar.configure(text=done_msg)
                     self._poll_once()
                 elif code == 401:
                     self.status_bar.configure(text="Lỗi 401: Cần nhập API Key đúng trong Cài đặt.")
@@ -847,6 +871,14 @@ class SmartOfficeDesktopApp:
 
         door_unlocked = z1.get("door") == "UNLOCKED"
         self.lbl_door_v.configure(text="Đang mở khóa" if door_unlocked else "Đã khóa", fg=c["primary"] if door_unlocked else c["ink"])
+        self.btn_unlock.configure(
+            bg=c["primary"] if door_unlocked else c["surface_raised"],
+            fg=c["on_primary"] if door_unlocked else c["ink"],
+        )
+        self.btn_lock.configure(
+            bg=c["surface_raised"] if door_unlocked else c["primary"],
+            fg=c["ink"] if door_unlocked else c["on_primary"],
+        )
         emp = z1.get("last_employee", "None")
         self.lbl_last_emp.configure(text=f"Quẹt gần nhất: {emp}" if emp and emp != "None" else "Quẹt gần nhất: Chưa có")
 

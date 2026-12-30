@@ -1,5 +1,4 @@
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 
@@ -11,6 +10,12 @@
 // MQTT Security (E10): Set MQTT_USE_TLS to 1 for HiveMQ Cloud (port 8883)
 #define MQTT_USE_TLS      0
 #define MQTT_TOPIC_PREFIX "finn_smart_office"
+// Closed-loop Wokwi thermal feedback: Fan ON gradually cools room temperature (-0.5C / 1.5s)
+#define SIMULATE_COOLING  1
+
+#if MQTT_USE_TLS
+#include <WiFiClientSecure.h>
+#endif
 
 const char* ssid = "Wokwi-GUEST";
 const char* password = "";
@@ -34,6 +39,8 @@ unsigned long lastMqttRetry = 0;
 
 float currentTemp = 24.0;
 float currentHum = 50.0;
+float lastRawTemp = -999.0;
+float coolingOffset = 0.0;
 int currentLdr = 0;
 int lastPublishedLdr = -1000;
 
@@ -139,6 +146,9 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       autoLight = param;
     }
     applyActuators();
+    Serial.printf("[RPC] %s=%s -> Fan:%d(auto=%d) Light:%d(auto=%d)\n",
+                  method.c_str(), param ? "true" : "false",
+                  fanState, autoFan, lightState, autoLight);
     publishTelemetry();
   }
 }
@@ -215,12 +225,24 @@ void loop() {
     }
   }
 
-  // 2. DHT22 Loop (Every 1500ms)
+  // 2. DHT22 Loop (Every 1500ms) with Closed-Loop Fan Cooling Simulation
   if (now - lastDhtRead >= 1500) {
     lastDhtRead = now;
     float t = 0, h = 0;
     if (readDHT22(PIN_DHT, t, h)) {
+#if SIMULATE_COOLING
+      if (lastRawTemp < -500.0 || fabs(t - lastRawTemp) >= 0.5) {
+        lastRawTemp = t;
+        coolingOffset = 0.0;
+      } else if (fanState && (t - coolingOffset) > 24.0) {
+        coolingOffset += 0.5;
+      } else if (!fanState && coolingOffset > 0.0) {
+        coolingOffset = max(0.0f, coolingOffset - 0.3f);
+      }
+      currentTemp = t - coolingOffset;
+#else
       currentTemp = t;
+#endif
       currentHum = h;
     }
     publishTelemetry();

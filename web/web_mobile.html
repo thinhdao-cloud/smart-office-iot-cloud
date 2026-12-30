@@ -330,9 +330,14 @@
                 </div>
             </div>
 
-            <button type="button" onclick="rpc('unlockDoor', true)" class="ctrl-btn primary" style="min-height:44px;font-size:14px">
-                Mở khóa cửa từ xa (4 giây)
-            </button>
+            <div class="grid-2">
+                <button type="button" id="m-btn-unlock" onclick="rpc('unlockDoor', true)" class="ctrl-btn secondary" style="min-height:44px;font-size:14px">
+                    Mở cửa (4s)
+                </button>
+                <button type="button" id="m-btn-lock" onclick="rpc('lockDoor', true)" class="ctrl-btn primary" style="min-height:44px;font-size:14px">
+                    Khóa cửa ngay
+                </button>
+            </div>
         </section>
 
         <!-- SMART AI COPILOT -->
@@ -448,7 +453,22 @@
             }
             return res;
         }
+        function updateDoorButtons(unlocked) {
+            const uBtn = document.getElementById('m-btn-unlock');
+            const lBtn = document.getElementById('m-btn-lock');
+            const dEl = document.getElementById('m-door');
+            if (uBtn && lBtn) {
+                uBtn.className = 'ctrl-btn ' + (unlocked ? 'primary' : 'secondary');
+                lBtn.className = 'ctrl-btn ' + (unlocked ? 'secondary' : 'primary');
+            }
+            if (dEl) {
+                dEl.textContent = 'Cửa: ' + (unlocked ? 'Đang mở' : 'Đã khóa');
+                dEl.className = 'k-sub ' + (unlocked ? 'is-blue' : '');
+            }
+        }
         async function rpc(method, params) {
+            if (method === 'unlockDoor') updateDoorButtons(true);
+            else if (method === 'lockDoor') updateDoorButtons(false);
             await postApi('/api/rpc', { method, params });
             sync();
         }
@@ -529,7 +549,7 @@
                 const pirEl = document.getElementById('m-pir');
                 pirEl.textContent = z1.occupied ? 'Có người' : 'Phòng trống';
                 pirEl.className = 'k-val ' + (z1.occupied ? 'is-warm' : 'is-ok');
-                document.getElementById('m-door').textContent = 'Cửa: ' + (z1.door === 'UNLOCKED' ? 'Đang mở' : 'Đã khóa');
+                updateDoorButtons(z1.door === 'UNLOCKED');
                 document.getElementById('m-badge').textContent = z1.last_employee && z1.last_employee !== 'None' ? z1.last_employee : 'Chưa có';
 
                 const af = z2.auto_fan !== undefined ? z2.auto_fan : z2.auto_mode;

@@ -12,6 +12,7 @@ import urllib.request
 
 ALLOWED_AI_METHODS = {
     "unlockDoor",
+    "lockDoor",
     "setFan",
     "setLight",
     "setAutoFan",
@@ -24,6 +25,7 @@ ALLOWED_AI_METHODS = {
 
 ACTION_LABELS_VI = {
     ("unlockDoor", True): "Mở khóa cửa Zone 1 (4 giây)",
+    ("lockDoor", True): "Khóa cửa Zone 1 ngay lập tức",
     ("setFan", True): "Bật quạt điều hòa (Zone 2)",
     ("setFan", False): "Tắt quạt điều hòa (Zone 2)",
     ("setLight", True): "Bật đèn văn phòng (Zone 2)",
@@ -175,7 +177,9 @@ def parse_vietnamese_intent(
         reply_parts.append("Đã kích hoạt kịch bản Rời văn phòng: tắt Quạt & Đèn Zone 2 và bật Eco Liên Phòng.")
     else:
         # 2. Individual Device Actions (supports compound sentences!)
-        if any(k in norm for k in ("mo cua", "mo khoa", "don khach", "unlock")):
+        if any(k in norm for k in ("khoa cua", "dong cua", "lock door")):
+            actions.append({"method": "lockDoor", "params": True})
+        elif any(k in norm for k in ("mo cua", "mo khoa", "don khach", "unlock")):
             actions.append({"method": "unlockDoor", "params": True})
 
         if any(k in norm for k in ("khoi phuc tu dong", "tu dong tat ca", "bat auto tat ca", "che do tu dong")):
@@ -359,7 +363,7 @@ def handle_ai_chat(
         "Hãy trả về DUY NHẤT một đối tượng JSON hợp lệ (không bọc markdown ```json) với cấu trúc:\n"
         '{"reply": "<câu trả lời tiếng Việt ngắn gọn, rõ ràng đã làm gì hoặc số liệu gì>", "actions": [{"method": "<tên lệnh>", "params": true|false}]}\n'
         "Các method được phép dùng trong actions: "
-        "unlockDoor (params: true), setFan (true/false), setLight (true/false), "
+        "unlockDoor (params: true), lockDoor (params: true), setFan (true/false), setLight (true/false), "
         "setAutoFan (true), setAutoLight (true), setAutoMode (true), setEcoMode (true/false), "
         "setSecurityArmed (true/false), clearAlarms (true).\n"
         "Nếu người dùng chỉ hỏi thông tin, để actions là [].\n\n"

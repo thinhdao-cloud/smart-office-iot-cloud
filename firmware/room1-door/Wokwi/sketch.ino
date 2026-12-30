@@ -1,5 +1,4 @@
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <SPI.h>
 #include <Wire.h>
 #include <MFRC522.h>
@@ -29,6 +28,10 @@
 // MQTT Security (E10): Set MQTT_USE_TLS to 1 for HiveMQ Cloud (port 8883)
 #define MQTT_USE_TLS      0
 #define MQTT_TOPIC_PREFIX "finn_smart_office"
+
+#if MQTT_USE_TLS
+#include <WiFiClientSecure.h>
+#endif
 
 const char* ssid = "Wokwi-GUEST";
 const char* password = "";
@@ -184,6 +187,23 @@ void handleRemoteUnlock() {
   unlockTimestamp = millis();
 }
 
+void handleRemoteLock() {
+  Serial.println("\n[RPC] Remote Lock received from Cloud/App!");
+  writeServo(0);
+  isDoorUnlocked = false;
+  tone(PIN_BUZZER, 800, 120);
+  showStandbyScreen();
+  if (client.connected()) {
+    StaticJsonDocument<150> doc;
+    doc["node"] = "zone1_entrance";
+    doc["door"] = "LOCKED";
+    doc["occupied"] = (digitalRead(PIN_PIR) == HIGH);
+    char buf[150];
+    serializeJson(doc, buf);
+    client.publish(topic_telemetry, buf);
+  }
+}
+
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
   StaticJsonDocument<200> doc;
   if (deserializeJson(doc, payload, length)) return;
@@ -192,6 +212,8 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     bool param = doc["params"].as<bool>();
     if (method == "unlockDoor" && param) {
       handleRemoteUnlock();
+    } else if (method == "lockDoor" && param) {
+      handleRemoteLock();
     }
   }
 }

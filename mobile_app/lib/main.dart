@@ -327,6 +327,29 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
   }
 
   Future<void> _sendRpc(String method, bool params) async {
+    HapticFeedback.selectionClick();
+    if (mounted) {
+      setState(() {
+        if (method == 'unlockDoor') {
+          doorState = 'UNLOCKED';
+        } else if (method == 'lockDoor') {
+          doorState = 'LOCKED';
+        } else if (method == 'setFan') {
+          fan = params;
+          autoFan = false;
+        } else if (method == 'setAutoFan') {
+          autoFan = params;
+        } else if (method == 'setLight') {
+          light = params;
+          autoLight = false;
+        } else if (method == 'setAutoLight') {
+          autoLight = params;
+        } else if (method == 'setAutoMode') {
+          autoFan = params;
+          autoLight = params;
+        }
+      });
+    }
     try {
       final res = await http.post(
         Uri.parse('$serverUrl/api/rpc'),
@@ -340,6 +363,23 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
           ),
         );
         return;
+      }
+      if (res.statusCode == 200 &&
+          mounted &&
+          (method == 'unlockDoor' || method == 'lockDoor')) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              duration: const Duration(milliseconds: 1400),
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                method == 'unlockDoor'
+                    ? 'Đã mở khóa cửa (tự khóa sau 4 giây)'
+                    : 'Đã khóa cửa Zone 1 ngay',
+              ),
+            ),
+          );
       }
       await _fetchTelemetry();
     } catch (_) {}
@@ -701,23 +741,59 @@ class _MobileDashboardScreenState extends State<MobileDashboardScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: p.primary,
-                shape: const StadiumBorder(),
-              ),
-              onPressed: () => _sendRpc('unlockDoor', true),
-              child: const Text(
-                'Mở khóa cửa từ xa (4 giây)',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: p.surfaceRaised,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () => _sendRpc('unlockDoor', true),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: unlocked ? p.primary : Colors.transparent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'Mở cửa (4s)',
+                        style: TextStyle(
+                          color: unlocked ? Colors.white : p.ink,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () => _sendRpc('lockDoor', true),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: !unlocked ? p.primary : Colors.transparent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'Khóa cửa ngay',
+                        style: TextStyle(
+                          color: !unlocked ? Colors.white : p.ink,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
